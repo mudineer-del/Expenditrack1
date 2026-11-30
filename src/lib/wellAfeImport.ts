@@ -11,6 +11,10 @@ const COLUMN_ALIASES = {
   contingency: ["contingency", "contingency usd"],
 } as const
 
+/** HTML exports (such as the SAP Plan/Actual/Variance report) carry the planned amount under
+ *  "Plan". The first Plan column is the total-of-years plan, so it wins over any other estimate header. */
+export const HTML_ESTIMATE_ALIASES = ["plan", ...COLUMN_ALIASES.estimate] as const
+
 function normalizeHeader(v: unknown): string {
   return String(v ?? "")
     .toLowerCase()
@@ -45,8 +49,11 @@ function findColumn(headers: string[], aliases: readonly string[]): number {
 /** Turns a matrix (first row a header) into AFE cost lines. Rows with no code, description,
  *  are skipped, which drops blank rows and total lines. Returns an error
  *  instead of lines when no header row names an estimate column. */
-export function parseAfeLines(matrix: unknown[][]): { lines: WellAfeLine[]; error: string } {
-  const headerIdx = matrix.findIndex((row) => findColumn(row.map(normalizeHeader), COLUMN_ALIASES.estimate) >= 0)
+export function parseAfeLines(
+  matrix: unknown[][],
+  estimateAliases: readonly string[] = COLUMN_ALIASES.estimate
+): { lines: WellAfeLine[]; error: string } {
+  const headerIdx = matrix.findIndex((row) => findColumn(row.map(normalizeHeader), estimateAliases) >= 0)
   if (headerIdx < 0) {
     return { lines: [], error: "No header row with an Estimate column. Expected columns: WBS Code, Description, Estimate, Contingency." }
   }
@@ -55,7 +62,7 @@ export function parseAfeLines(matrix: unknown[][]): { lines: WellAfeLine[]; erro
   const idx = {
     code: findColumn(headers, COLUMN_ALIASES.code),
     description: findColumn(headers, COLUMN_ALIASES.description),
-    estimate: findColumn(headers, COLUMN_ALIASES.estimate),
+    estimate: findColumn(headers, estimateAliases),
     contingency: findColumn(headers, COLUMN_ALIASES.contingency),
   }
 

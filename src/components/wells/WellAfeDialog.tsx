@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { parseImportFile } from "@/lib/invoiceIO"
-import { parseAfeLines, parseHtmlMatrix } from "@/lib/wellAfeImport"
+import { HTML_ESTIMATE_ALIASES, parseAfeLines, parseHtmlMatrix } from "@/lib/wellAfeImport"
 import { fmtCurrency } from "@/lib/wellCost"
 import { errorMessage } from "@/lib/utils"
 import {
@@ -96,7 +96,7 @@ export function WellAfeDialog({
     try {
       const isHtml = /\.html?$/i.test(file.name)
       const matrix = isHtml ? parseHtmlMatrix(await file.text()) : await parseImportFile(file)
-      const { lines, error: parseError } = parseAfeLines(matrix)
+      const { lines, error: parseError } = isHtml ? parseAfeLines(matrix, HTML_ESTIMATE_ALIASES) : parseAfeLines(matrix)
       if (parseError) return setError(parseError)
       setDraft((d) =>
         d
