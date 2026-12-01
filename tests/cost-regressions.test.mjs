@@ -436,3 +436,9 @@ test('hole and casing at a depth follow the casing shoes (20 in at 594 m, 13-3/8
   assert.deepEqual(sectionAtDepth(runs, 2000), { hole: '12-1/4 in', casing: '13.375 in' })
   assert.deepEqual(sectionAtDepth(parseCasingSchedule('20 in @594 m; 13.375 in @1485 m'), 1600), { hole: '', casing: '13.375 in' })
 })
+
+test('DMR well names match the registry when the field letter is left out', () => {
+  assert.equal(normalizeWellName('Sujawal South X-1'), normalizeWellName('Sujawal South-1'))
+  assert.equal(normalizeWellName('Gurgalot X-1'), normalizeWellName('Gurgalot X-1'))
+  assert.notEqual(normalizeWellName('Sujawal South X-1'), normalizeWellName('Sujawal South X-2'))
+})
