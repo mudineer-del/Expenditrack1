@@ -43,6 +43,8 @@ export default function WellFieldEntryPage() {
   const [remarks, setRemarks] = useState("")
   const [depthMd, setDepthMd] = useState("")
   const [depthTvd, setDepthTvd] = useState("")
+  const [holeCasingSize, setHoleCasingSize] = useState("")
+  const [casingSize, setCasingSize] = useState("")
   const [saving, setSaving] = useState(false)
   const [queue, setQueue] = useState<QueuedFieldEntry[]>(loadFieldQueue)
   const [online, setOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true))
@@ -119,6 +121,8 @@ export default function WellFieldEntryPage() {
     setRemarks("")
     setDepthMd("")
     setDepthTvd("")
+    setHoleCasingSize("")
+    setCasingSize("")
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -137,7 +141,7 @@ export default function WellFieldEntryPage() {
       remarks: remarks.trim(),
     }
     const depth: WellDailyDepth | null =
-      md === null ? null : { wellId, entryDate: date, depthMd: md, depthTvd: depthTvd === "" ? md : Number(depthTvd), source: "manual" }
+      md === null ? null : { wellId, entryDate: date, depthMd: md, depthTvd: depthTvd === "" ? md : Number(depthTvd), holeCasingSize: holeCasingSize.trim() || undefined, casingSize: casingSize.trim() || undefined, source: "manual" }
     const entry: QueuedFieldEntry = { id: transaction.id, queuedAt: new Date().toISOString(), transaction, depth }
 
     if (!navigator.onLine) {
@@ -278,6 +282,28 @@ export default function WellFieldEntryPage() {
               onChange={(e) => setDepthTvd(e.target.value)}
             />
           </div>
+        </div>
+
+        <div className="grid gap-1.5">
+          <Label htmlFor="field-hole">Hole size (optional)</Label>
+          <Input
+            id="field-hole"
+            placeholder='e.g. 12-1/4 in'
+            className="h-12 text-base"
+            value={holeCasingSize}
+            onChange={(e) => setHoleCasingSize(e.target.value)}
+          />
+        </div>
+
+        <div className="grid gap-1.5">
+          <Label htmlFor="field-casing">Casing size (optional)</Label>
+          <Input
+            id="field-casing"
+            placeholder='e.g. 13.375 in'
+            className="h-12 text-base"
+            value={casingSize}
+            onChange={(e) => setCasingSize(e.target.value)}
+          />
         </div>
 
         <div className="grid gap-1.5">

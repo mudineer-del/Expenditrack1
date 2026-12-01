@@ -333,7 +333,9 @@ export default function WellCostStructurePage() {
         continue
       }
       const key = `${wellId}|${r.entryDate}`
-      if (!byWellDate.has(key)) byWellDate.set(key, { wellId, entryDate: r.entryDate, depthMd: r.depthMd, depthTvd: r.depthTvd, source: "import" })
+      // A report with no bit line leaves any hole size already saved for that day untouched.
+      if (!byWellDate.has(key))
+        byWellDate.set(key, { wellId, entryDate: r.entryDate, depthMd: r.depthMd, depthTvd: r.depthTvd, holeCasingSize: r.holeSize || undefined, casingSize: r.casingSize || undefined, source: "import" })
     }
     if (unmatched.size) toast.warning(`Depth not saved for well name(s) not in the Wells list: ${Array.from(unmatched).join(", ")}`)
     const rows = Array.from(byWellDate.values())

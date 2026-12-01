@@ -37,11 +37,36 @@ export function useUpsertWellDailyDepths() {
     mutationFn: async (rows: WellDailyDepth[]) => {
       if (!rows.length) return 0
       const supabase = getSupabaseClient()
-      for (let i = 0; i < rows.length; i += 200) {
-        const { error } = await supabase
-          .from("well_daily_depths")
-          .upsert(rows.slice(i, i + 200).map(toWellDailyDepthRow), { onConflict: "well_id,entry_date" })
-        if (error) throw error
+      const write = async (batch: WellDailyDepth[]) => {
+        for (let i = 0; i < batch.length; i += 200) {
+          const { error } = await supabase
+            .from("well_daily_depths")
+            .upsert(batch.slice(i, i + 200).map(toWellDailyDepthRow), { onConflict: "well_id,entry_date" })
+          if (error) throw error
+        }
+      }
+      // Depth goes first, without the hole and casing columns, so it is saved even before the
+      // hole/casing SQL has been run in Supabase.
+      await write(rows.map((r) => ({ ...r, holeCasingSize: undefined, casingSize: undefined })))
+      // Hole and casing each go in their own write, carrying only that one field, so a day that
+      // has no value for it keeps the value already saved. A failure here names the column.
+      const fields: { key: "holeCasingSize" | "casingSize"; label: string }[] = [
+        { key: "holeCasingSize", label: "hole size" },
+        { key: "casingSize", label: "casing size" },
+      ]
+      for (const { key, label } of fields) {
+        const withValue = rows
+          .filter((r) => r[key] !== undefined)
+          .map((r) => ({
+            ...r,
+            holeCasingSize: key === "holeCasingSize" ? r.holeCasingSize : undefined,
+            casingSize: key === "casingSize" ? r.casingSize : undefined,
+          }))
+        try {
+          await write(withValue)
+        } catch (e) {
+          throw new Error(`Depth was saved, but the ${label} was not. If the column is missing, run supabase/well_daily_depths_hole_size.sql. (${e instanceof Error ? e.message : "unknown error"})`)
+        }
       }
       return rows.length
     },

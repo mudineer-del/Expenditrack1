@@ -33,7 +33,9 @@ import {
   useWellCostTransactionsQuery,
 } from "@/hooks/useWellCostTransactions"
 import { useWellsQuery } from "@/hooks/useWells"
+import { useWellDailyDepthsQuery } from "@/hooks/useWellDailyDepths"
 import type { WellCostTransaction, WellCostTransactionKind } from "@/types/wellCost"
+import { casingSizeOnDate, depthOnDate, holeSizeOnDate, type WellDailyDepth } from "@/types/wellDailyDepth"
 
 const TYPE_FILTERS = ["All", "Actual", "Commitment"] as const
 
@@ -45,6 +47,13 @@ interface DrawerState {
 }
 
 const BLANK_DRAWER: DrawerState = { open: false, entry: null, defaultKind: "actual", readOnly: false }
+
+/** "3437 / 3373.3" (MD / TVD), or "—" when no depth was recorded that day. */
+function fmtDayDepth(d: { depthMd: number | ""; depthTvd: number | "" } | null | undefined): string {
+  if (!d || d.depthMd === "") return "—"
+  const f = (n: number | "") => (n === "" ? "—" : Number(n).toLocaleString("en-US", { maximumFractionDigits: 1 }))
+  return `${f(d.depthMd)} / ${f(d.depthTvd)}`
+}
 
 /** The full daily cost/commitment log for one Cost/Fund Centre — its own page (not a
  *  slide-in panel), so it can show a proper searchable/filterable table with real row
@@ -61,6 +70,7 @@ export default function WellCostDailyLogPage() {
   const upsertTransaction = useUpsertWellCostTransaction()
   const deleteTransaction = useDeleteWellCostTransaction()
   const bulkDeleteTransactions = useBulkDeleteWellCostTransactions()
+  const depthsQuery = useWellDailyDepthsQuery()
 
   const [search, setSearch] = useState("")
   const [typeFilter, setTypeFilter] = useState<(typeof TYPE_FILTERS)[number]>("All")
@@ -77,6 +87,22 @@ export default function WellCostDailyLogPage() {
   const well = costCentre ? (wells.find((w) => w.id === costCentre.wellId) ?? null) : null
 
   const entries = useMemo(() => allTransactions.filter((t) => t.costCentreId === costCentreId), [allTransactions, costCentreId])
+
+  // Depth and hole size stay in force until a later report changes them. A day with no reading of
+  // its own shows the last one before it, in italics.
+  const holeOnDate = (date: string) => holeSizeOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
+  const casingOnDate = (date: string) => casingSizeOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
+  const depthOn = (date: string) => depthOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
+
+  // The depth recorded on a day itself, if any.
+  const dayReadings = useMemo(() => {
+    const byDate = new Map<string, WellDailyDepth>()
+    if (!costCentre) return byDate
+    for (const d of depthsQuery.data ?? []) {
+      if (d.wellId === costCentre.wellId) byDate.set(d.entryDate, d)
+    }
+    return byDate
+  }, [depthsQuery.data, costCentre])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -159,8 +185,8 @@ export default function WellCostDailyLogPage() {
     setBulkDeleteConfirm(false)
   }
 
-  const anyLoading = wellsQuery.isLoading || costCentresQuery.isLoading || transactionsQuery.isLoading
-  const anyError = wellsQuery.isError || costCentresQuery.isError || transactionsQuery.isError
+  const anyLoading = wellsQuery.isLoading || costCentresQuery.isLoading || transactionsQuery.isLoading || depthsQuery.isLoading
+  const anyError = wellsQuery.isError || costCentresQuery.isError || transactionsQuery.isError || depthsQuery.isError
 
   if (anyLoading) {
     return (
@@ -299,6 +325,9 @@ export default function WellCostDailyLogPage() {
                   />
                 </TableHead>
                 <TableHead>Date</TableHead>
+                <TableHead>Depth MD / TVD (m)</TableHead>
+                <TableHead>Hole size</TableHead>
+                <TableHead>Casing</TableHead>
                 <TableHead>Type</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
                 <TableHead>Notes</TableHead>
@@ -320,6 +349,11 @@ export default function WellCostDailyLogPage() {
                     />
                   </TableCell>
                   <TableCell className="whitespace-nowrap">{entry.entryDate}</TableCell>
+                  <TableCell className={cn("whitespace-nowrap tabular-nums", !dayReadings.get(entry.entryDate)?.depthMd && "italic text-muted-foreground")}>
+                    {fmtDayDepth(depthOn(entry.entryDate))}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{holeOnDate(entry.entryDate) || "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{casingOnDate(entry.entryDate) || "—"}</TableCell>
                   <TableCell>
                     <span
                       className={cn(

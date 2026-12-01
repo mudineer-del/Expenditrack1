@@ -4,6 +4,9 @@
 export function normalizeWellName(name: string): string {
   return name
     .toUpperCase()
+    // Reports name the operator in the well ("NAHIYOON-1 OGDCL", "Well OGDCL NAHIYOON-1"); the registry does not.
+    .replace(/\bOGDCL\b/g, " ")
+    .replace(/\bWELL\b/g, " ")
     .replace(/[^A-Z0-9]/g, "")
     .replace(/0+(\d)/g, "$1")
 }

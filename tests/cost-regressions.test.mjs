@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as XLSX from 'xlsx'
 import { budgetStatus, buildCostCentreTotals, rollup, buildMonthlySpendSeries, buildWellPhaseCosts } from '../src/lib/wellCost.ts'
-import { parseDmrFiles, buildDmrImportPlan } from '../src/lib/dmrImport.ts'
+import { parseDmrFiles, buildDmrImportPlan, extractHoleSize, extractCasingSize } from '../src/lib/dmrImport.ts'
+import { normalizeWellName } from '../src/lib/wellNames.ts'
+import { holeSizeOnDate, depthOnDate } from '../src/types/wellDailyDepth.ts'
 
 function report(date, { name = 'report.xlsx', daily = 10, cumulative = 100, ogdcl = 20, well = 'Test Well' } = {}) {
   const rows = [
@@ -364,4 +366,58 @@ test('cost centre export: entries oldest first, quoted notes, totals per type', 
   assert.equal(lines[3], 'DRFD01,21014AW004D2601-DRFD01,2026-10-03,Commitment,50,USD,PO,,')
   assert.ok(lines.includes('DRFD01,21014AW004D2601-DRFD01,,Total actual,300.5,USD,,,'))
   assert.ok(lines.includes('DRFD01,21014AW004D2601-DRFD01,,Total commitment,50,USD,,,'))
+})
+
+test('DMR hole size is the bit in the drilling assembly, not a bit named in remarks', () => {
+  assert.equal(extractHoleSize([['26 in Bit', ''], ['Bit:    26in', '']]), '26 in')
+  assert.equal(extractHoleSize([['Bit: 17.5in', '']]), '17.5 in')
+  assert.equal(extractHoleSize([['12-1/4 in Bit', '']]), '12-1/4 in')
+  assert.equal(extractHoleSize([['', 'P/UP 26” BIT and drilling ahead through a long remarks cell that is well over sixty characters']]), '')
+  assert.equal(extractHoleSize([['no bit here', '']]), '')
+})
+
+test('DMR hole size comes from the Activity line before the bit line', () => {
+  assert.equal(extractHoleSize([['Activity :', 'Drilling 12-1/4" in Progress']]), '12-1/4 in')
+  assert.equal(extractHoleSize([['Activity :', 'Drilling 17 1/2" Hole'], ['26 in Bit', '']]), '17-1/2 in')
+  assert.equal(extractHoleSize([['Activity :', 'RIH on elevator'], ['26 in Bit', '']]), '26 in')
+})
+
+test('DMR well names match the registry with the operator and "Well" words dropped', () => {
+  assert.equal(normalizeWellName('NAHIYOON-1 OGDCL'), normalizeWellName('Nahiyoon-1'))
+  assert.equal(normalizeWellName('Well OGDCL NAHIYOON-1'), normalizeWellName('Nahiyoon-1'))
+  assert.equal(normalizeWellName('UCH WDW-01'), normalizeWellName('Uch WDW-1'))
+})
+
+test('hole size stays in force until a later report changes it', () => {
+  const d = (entryDate, holeCasingSize, wellId = 'w1') => ({ wellId, entryDate, depthMd: 1, depthTvd: 1, holeCasingSize, source: 'import' })
+  const depths = [d('2026-10-01', '26 in'), d('2026-10-03', ''), d('2026-10-06', '17-1/2 in'), d('2026-10-07', '', 'w2')]
+  assert.equal(holeSizeOnDate(depths, 'w1', '2026-09-30'), '')
+  assert.equal(holeSizeOnDate(depths, 'w1', '2026-10-02'), '26 in')
+  assert.equal(holeSizeOnDate(depths, 'w1', '2026-10-04'), '26 in')
+  assert.equal(holeSizeOnDate(depths, 'w1', '2026-10-06'), '17-1/2 in')
+  assert.equal(holeSizeOnDate(depths, 'w1', '2026-10-30'), '17-1/2 in')
+  assert.equal(holeSizeOnDate(depths, 'w2', '2026-10-30'), '')
+})
+
+test('depth stays in force until a later report changes it', () => {
+  const r = (entryDate, depthMd, wellId = 'w1') => ({ wellId, entryDate, depthMd, depthTvd: depthMd, holeCasingSize: '', source: 'import' })
+  const depths = [r('2026-10-01', 250), r('2026-10-03', ''), r('2026-10-06', 294), r('2026-10-07', 900, 'w2')]
+  assert.equal(depthOnDate(depths, 'w1', '2026-09-30'), null)
+  assert.equal(depthOnDate(depths, 'w1', '2026-10-02').depthMd, 250)
+  assert.equal(depthOnDate(depths, 'w1', '2026-10-05').depthMd, 250)
+  assert.equal(depthOnDate(depths, 'w1', '2026-10-06').depthMd, 294)
+  assert.equal(depthOnDate(depths, 'w1', '2026-10-30').depthMd, 294)
+})
+
+test('DMR casing size is the deepest casing run in the CASING block', () => {
+  const casing = [
+    ['DRILLING ASSEMBLY', '', 'CASING', '', 'MUD VOLUME'],
+    ['3318.8 m, 5 in Drill Pipe', '', '20 in csg @290.8 m (290.8 TVD)', '', 'Hole'],
+    ['', '', '13.375 in csg @1096 m (1096 TVD)', '', ''],
+    ['', '', '13.375 in csg @2008 m (2008 TVD)', '', ''],
+    ['', '', '', '', 'Remarks: 9-5/8 in csg @50 m noted here'],
+  ]
+  assert.equal(extractCasingSize(casing), '13.375 in')
+  assert.equal(extractCasingSize([['', '', '20 in csg @290.8 m', '']]), '20 in')
+  assert.equal(extractCasingSize([['no casing yet', '']]), '')
 })
