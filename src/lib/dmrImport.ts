@@ -331,6 +331,10 @@ function extractThreeWayCost(rows: unknown[][]): { rows: ExtractedRow[]; gaps: E
     if (/cumm?ulative/i.test(rawLabel)) continue
     const owner = classifyCostOwner(rawLabel)
     if (owner === "TOTAL") continue
+    // "SLB COST" is the Schlumberger total line (seen on DMR-17). The engineer row above already
+    // carries SLB's daily and cumulative, so adding this line counts the day twice and pushes the
+    // cumulative past the next report's, which then gets rejected.
+    if (/\bslb\b/i.test(rawLabel) && owner !== "OGDCL" && owner !== "SECOND") continue
     const contractor: DmrContractor = owner === "OGDCL" ? "OGDCL" : owner === "SECOND" ? "SECOND_CONTRACTOR" : "MUD_CONTRACTOR"
     const amountCell = String(row[dailyCol] ?? "").trim()
     const cumCell = String(row[cumCol] ?? "").trim()
@@ -672,13 +676,24 @@ export interface DmrDepth {
   casingSize: string
 }
 
-/** Pulls the MD and TVD numbers from the "Depth" value on a WBM or OBM sheet. */
-function extractDepth(rows: unknown[][]): { md: number; tvd: number } | null {
-  const text = findLabelValue(rows, /^depth\s*(\/\s*tvd)?\s*:?$/i)
-  if (!text) return null
-  const numbers = (text.replace(/,/g, "").match(/\d+(\.\d+)?/g) ?? []).map(Number)
-  if (!numbers.length) return null
-  return { md: numbers[0], tvd: numbers[1] ?? numbers[0] }
+/** Pulls the MD and TVD numbers from the depth cell on a WBM or OBM sheet. The label is "Depth/TVD :"
+ *  on most templates and "MD/TVD/BIT:" on others. A label whose next cell has no number (the "m" unit
+ *  under the mud-properties "Depth/TVD" row) is skipped, and the search goes on to the next label. */
+export function extractDepth(rows: unknown[][]): { md: number; tvd: number } | null {
+  const label = /^(depth(\s*\/\s*tvd)?|md\s*\/\s*tvd)(\s*\/\s*bit)?\s*:?$/i
+  for (const row of rows) {
+    for (let i = 0; i < row.length; i++) {
+      if (!label.test(String(row[i] ?? "").trim())) continue
+      for (let j = i + 1; j < row.length; j++) {
+        const v = String(row[j] ?? "").trim()
+        if (v === "") continue
+        const numbers = (v.replace(/,/g, "").match(/\d+(\.\d+)?/g) ?? []).map(Number)
+        if (numbers.length) return { md: numbers[0], tvd: numbers[1] ?? numbers[0] }
+        break
+      }
+    }
+  }
+  return null
 }
 
 /** Bit size in use from a WBM or OBM sheet's drilling assembly, e.g. "26 in Bit" or "Bit: 26in".
@@ -703,21 +718,21 @@ export function extractHoleSize(rows: unknown[][]): string {
   return found
 }
 
-/** The deepest casing run listed in the CASING block, e.g. "20 in csg @290.8 m" and
- *  "13.375 in csg @2008 m (2008 TVD)". The deepest one is the current shoe. */
-export function extractCasingSize(rows: unknown[][]): string {
-  let best: { size: string; depth: number } | null = null
+/** Every casing run listed in the CASING block with its shoe depth, e.g.
+ *  "20 in @594 m; 13.375 in @1458 m". The hole sections are worked out from these shoes. */
+export function extractCasingSchedule(rows: unknown[][]): string {
+  const runs: string[] = []
   for (const row of rows) {
     for (const cell of row.slice(0, 4)) {
       const text = String(cell ?? "").trim()
       if (!text || text.length > 80) continue
       const m = text.match(/(\d+(?:\.\d+)?)\s*(?:in|"|”|″)\s*csg\b[^@]*@\s*(\d+(?:\.\d+)?)/i)
       if (!m) continue
-      const depth = Number(m[2])
-      if (!best || depth >= best.depth) best = { size: m[1], depth }
+      const run = `${m[1]} in @${m[2]} m`
+      if (!runs.includes(run)) runs.push(run)
     }
   }
-  return best ? `${best.size} in` : ""
+  return runs.join("; ")
 }
 
 async function parseOneFile(file: File): Promise<{ rows: DmrImportRow[]; gaps: DmrGap[]; depths: DmrDepth[] } | DmrImportError> {
@@ -768,7 +783,7 @@ async function parseOneFile(file: File): Promise<{ rows: DmrImportRow[]; gaps: D
 
       const depth = extractDepth(rows)
       const depths: DmrDepth[] = depth
-        ? [{ fileName: file.name, entryDate, wellName, depthMd: depth.md, depthTvd: depth.tvd, holeSize: extractHoleSize(rows), casingSize: extractCasingSize(rows) }]
+        ? [{ fileName: file.name, entryDate, wellName, depthMd: depth.md, depthTvd: depth.tvd, holeSize: extractHoleSize(rows), casingSize: extractCasingSchedule(rows) }]
         : []
 
       return {
@@ -813,7 +828,7 @@ async function parseOneFile(file: File): Promise<{ rows: DmrImportRow[]; gaps: D
         out.push({ ...base, contractor: "OGDCL", sourceLabel: "OGDCL", amount: dmrCost.ogdcl.amount ?? 0, cumulative: dmrCost.ogdcl.cumulative })
       if (dmrCost.midgardCumulative) gaps.push({ fileName: file.name, entryDate, contractor: "SECOND_CONTRACTOR", cumulativeOnFile: dmrCost.midgardCumulative })
       const depth = extractDepth(rows)
-      const depths: DmrDepth[] = depth ? [{ fileName: file.name, entryDate, wellName, depthMd: depth.md, depthTvd: depth.tvd, holeSize: extractHoleSize(rows), casingSize: extractCasingSize(rows) }] : []
+      const depths: DmrDepth[] = depth ? [{ fileName: file.name, entryDate, wellName, depthMd: depth.md, depthTvd: depth.tvd, holeSize: extractHoleSize(rows), casingSize: extractCasingSchedule(rows) }] : []
       return { rows: out, gaps, depths }
     }
 
@@ -895,7 +910,7 @@ async function depthOnlyFromFile(file: File): Promise<DmrDepth | null> {
       const depth = extractDepth(rows)
       if (!depth) continue
       const wellName = findLabelValue(rows, /well name/i) ?? ""
-      return { fileName: file.name, entryDate, wellName, depthMd: depth.md, depthTvd: depth.tvd, holeSize: extractHoleSize(rows), casingSize: extractCasingSize(rows) }
+      return { fileName: file.name, entryDate, wellName, depthMd: depth.md, depthTvd: depth.tvd, holeSize: extractHoleSize(rows), casingSize: extractCasingSchedule(rows) }
     }
     return null
   } catch {

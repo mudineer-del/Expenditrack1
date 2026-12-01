@@ -50,6 +50,66 @@ export function holeSizeOnDate(depths: WellDailyDepth[], wellId: string, date: s
   return latestOnOrBefore(depths, wellId, date, (d) => !!d.holeCasingSize)?.holeCasingSize ?? ""
 }
 
+export interface CasingRun {
+  size: string
+  depth: number
+}
+
+/** Casing runs from a saved schedule such as "20 in @594 m; 13.375 in @1458 m". */
+export function parseCasingSchedule(text: string): CasingRun[] {
+  const runs: CasingRun[] = []
+  for (const part of text.split(";")) {
+    const m = part.match(/(\d+(?:\.\d+)?)\s*in\s*@\s*(\d+(?:\.\d+)?)/i)
+    if (m) runs.push({ size: m[1], depth: Number(m[2]) })
+  }
+  return runs
+}
+
+/** Every casing run known for a well from all its saved schedules, shallowest first. */
+export function wellCasingRuns(depths: WellDailyDepth[], wellId: string): CasingRun[] {
+  const seen = new Map<string, CasingRun>()
+  for (const d of depths) {
+    if (d.wellId !== wellId || !d.casingSize) continue
+    for (const r of parseCasingSchedule(d.casingSize)) seen.set(`${r.size}@${r.depth}`, r)
+  }
+  return [...seen.values()].sort((a, b) => a.depth - b.depth)
+}
+
+/** The hole each casing string is run in. */
+const HOLE_FOR_CASING: Record<string, string> = {
+  "30": "36 in",
+  "20": "26 in",
+  "13.375": "17-1/2 in",
+  "9.625": "12-1/4 in",
+  "7": "8-1/2 in",
+  "5": "6 in",
+  "4.5": "6 in",
+}
+
+/** Hole and casing in use at a depth, from where each casing string ends. The hole being drilled is
+ *  the one for the next shoe at or below the depth; the casing in place is the last shoe above it.
+ *  "" where the schedule does not cover the depth (e.g. below the deepest shoe, the hole is unknown). */
+export function sectionAtDepth(runs: CasingRun[], depth: number): { hole: string; casing: string } {
+  let next: CasingRun | null = null
+  let last: CasingRun | null = null
+  for (const r of runs) {
+    if (r.depth >= depth && (!next || r.depth < next.depth)) next = r
+    if (r.depth <= depth && (!last || r.depth > last.depth)) last = r
+  }
+  return {
+    hole: next ? (HOLE_FOR_CASING[next.size] ?? "") : "",
+    casing: last ? `${last.size} in` : "",
+  }
+}
+
+/** The deepest casing run in a saved schedule, as "13.375 in". "" when there is none. */
+export function deepestCasing(text: string): string {
+  const runs = parseCasingSchedule(text)
+  if (!runs.length) return ""
+  const deepest = runs.reduce((a, b) => (b.depth > a.depth ? b : a))
+  return `${deepest.size} in`
+}
+
 /** The casing size in force on a date. "" when none has been recorded. */
 export function casingSizeOnDate(depths: WellDailyDepth[], wellId: string, date: string): string {
   return latestOnOrBefore(depths, wellId, date, (d) => !!d.casingSize)?.casingSize ?? ""

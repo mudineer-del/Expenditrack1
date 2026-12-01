@@ -29,6 +29,7 @@ import {
 import { fmtCurrency } from "@/lib/wellCost"
 import { cn, errorMessage } from "@/lib/utils"
 import type { WellCostCentre, WellCostTransaction } from "@/types/wellCost"
+import { deepestCasing } from "@/types/wellDailyDepth"
 
 const CONTRACTOR_LABELS: Record<DmrContractor, string> = {
   MUD_CONTRACTOR: "Mud Contractor",
@@ -594,7 +595,7 @@ export function DmrImportDialog({
                             <TableCell>{item.entryDate}</TableCell>
                             <TableCell className="text-right tabular-nums">{fmtDepth(item.depth)}</TableCell>
                             <TableCell className="text-muted-foreground">{item.depth.holeSize || "—"}</TableCell>
-                            <TableCell className="text-muted-foreground">{item.depth.casingSize || "—"}</TableCell>
+                            <TableCell className="text-muted-foreground">{deepestCasing(item.depth.casingSize) || "—"}</TableCell>
                             <TableCell className="text-muted-foreground">—</TableCell>
                             <TableCell className="text-right text-muted-foreground">—</TableCell>
                             <TableCell>
@@ -610,7 +611,7 @@ export function DmrImportDialog({
                           <TableCell>{r.entryDate}</TableCell>
                           <TableCell className="text-right tabular-nums">{fmtDepth(depthByFile.get(r.fileName))}</TableCell>
                           <TableCell className="text-muted-foreground">{depthByFile.get(r.fileName)?.holeSize || "—"}</TableCell>
-                          <TableCell className="text-muted-foreground">{depthByFile.get(r.fileName)?.casingSize || "—"}</TableCell>
+                          <TableCell className="text-muted-foreground">{deepestCasing(depthByFile.get(r.fileName)?.casingSize ?? "") || "—"}</TableCell>
                           <TableCell>
                             {CONTRACTOR_LABELS[r.contractor]}
                             {target && <span className="text-muted-foreground"> → {target.costCentre}</span>}

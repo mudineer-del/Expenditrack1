@@ -35,7 +35,15 @@ import {
 import { useWellsQuery } from "@/hooks/useWells"
 import { useWellDailyDepthsQuery } from "@/hooks/useWellDailyDepths"
 import type { WellCostTransaction, WellCostTransactionKind } from "@/types/wellCost"
-import { casingSizeOnDate, depthOnDate, holeSizeOnDate, type WellDailyDepth } from "@/types/wellDailyDepth"
+import {
+  casingSizeOnDate,
+  deepestCasing,
+  depthOnDate,
+  holeSizeOnDate,
+  sectionAtDepth,
+  wellCasingRuns,
+  type WellDailyDepth,
+} from "@/types/wellDailyDepth"
 
 const TYPE_FILTERS = ["All", "Actual", "Commitment"] as const
 
@@ -92,6 +100,13 @@ export default function WellCostDailyLogPage() {
   // its own shows the last one before it, in italics.
   const holeOnDate = (date: string) => holeSizeOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
   const casingOnDate = (date: string) => casingSizeOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
+  // Hole and casing follow the depth from the well's casing schedule; a day with no depth, or a depth
+  // the schedule does not cover, falls back to the readings saved for the day.
+  const casingRuns = useMemo(() => wellCasingRuns(depthsQuery.data ?? [], costCentre?.wellId ?? ""), [depthsQuery.data, costCentre])
+  const sectionOn = (date: string) => {
+    const d = depthOn(date)
+    return d && d.depthMd !== "" ? sectionAtDepth(casingRuns, Number(d.depthMd)) : { hole: "", casing: "" }
+  }
   const depthOn = (date: string) => depthOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
 
   // The depth recorded on a day itself, if any.
@@ -352,8 +367,8 @@ export default function WellCostDailyLogPage() {
                   <TableCell className={cn("whitespace-nowrap tabular-nums", !dayReadings.get(entry.entryDate)?.depthMd && "italic text-muted-foreground")}>
                     {fmtDayDepth(depthOn(entry.entryDate))}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">{holeOnDate(entry.entryDate) || "—"}</TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">{casingOnDate(entry.entryDate) || "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{sectionOn(entry.entryDate).hole || holeOnDate(entry.entryDate) || "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{sectionOn(entry.entryDate).casing || deepestCasing(casingOnDate(entry.entryDate)) || "—"}</TableCell>
                   <TableCell>
                     <span
                       className={cn(

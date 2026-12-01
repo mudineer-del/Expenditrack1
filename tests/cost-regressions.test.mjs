@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as XLSX from 'xlsx'
 import { budgetStatus, buildCostCentreTotals, rollup, buildMonthlySpendSeries, buildWellPhaseCosts } from '../src/lib/wellCost.ts'
-import { parseDmrFiles, buildDmrImportPlan, extractHoleSize, extractCasingSize } from '../src/lib/dmrImport.ts'
+import { parseDmrFiles, buildDmrImportPlan, extractHoleSize, extractCasingSchedule, extractDepth } from '../src/lib/dmrImport.ts'
 import { normalizeWellName } from '../src/lib/wellNames.ts'
-import { holeSizeOnDate, depthOnDate } from '../src/types/wellDailyDepth.ts'
+import { holeSizeOnDate, depthOnDate, sectionAtDepth, parseCasingSchedule, deepestCasing } from '../src/types/wellDailyDepth.ts'
 
 function report(date, { name = 'report.xlsx', daily = 10, cumulative = 100, ogdcl = 20, well = 'Test Well' } = {}) {
   const rows = [
@@ -409,7 +409,7 @@ test('depth stays in force until a later report changes it', () => {
   assert.equal(depthOnDate(depths, 'w1', '2026-10-30').depthMd, 294)
 })
 
-test('DMR casing size is the deepest casing run in the CASING block', () => {
+test('DMR casing schedule keeps every casing run with its shoe depth', () => {
   const casing = [
     ['DRILLING ASSEMBLY', '', 'CASING', '', 'MUD VOLUME'],
     ['3318.8 m, 5 in Drill Pipe', '', '20 in csg @290.8 m (290.8 TVD)', '', 'Hole'],
@@ -417,7 +417,22 @@ test('DMR casing size is the deepest casing run in the CASING block', () => {
     ['', '', '13.375 in csg @2008 m (2008 TVD)', '', ''],
     ['', '', '', '', 'Remarks: 9-5/8 in csg @50 m noted here'],
   ]
-  assert.equal(extractCasingSize(casing), '13.375 in')
-  assert.equal(extractCasingSize([['', '', '20 in csg @290.8 m', '']]), '20 in')
-  assert.equal(extractCasingSize([['no casing yet', '']]), '')
+  assert.equal(extractCasingSchedule(casing), '20 in @290.8 m; 13.375 in @1096 m; 13.375 in @2008 m')
+  assert.equal(extractCasingSchedule([['no casing yet', '']]), '')
+  assert.equal(deepestCasing('20 in @594 m; 13.375 in @1458 m'), '13.375 in')
+})
+
+test('DMR depth is read from either label and skips unit cells', () => {
+  assert.deepEqual(extractDepth([['', 'MD/TVD/BIT:', '250/250/250 m']]), { md: 250, tvd: 250 })
+  assert.deepEqual(extractDepth([['Depth/TVD', 'm', '60 / 60'], ['Depth/TVD :', '126 m/126 m']]), { md: 126, tvd: 126 })
+  assert.equal(extractDepth([['Depth/TVD', 'm', '60 / 60']]), null)
+})
+
+test('hole and casing at a depth follow the casing shoes (20 in at 594 m, 13-3/8 in at 1485 m)', () => {
+  const runs = parseCasingSchedule('20 in @594 m; 13.375 in @1485 m; 9.625 in @2852 m')
+  assert.deepEqual(sectionAtDepth(runs, 300), { hole: '26 in', casing: '' })
+  assert.deepEqual(sectionAtDepth(runs, 1000), { hole: '17-1/2 in', casing: '20 in' })
+  assert.deepEqual(sectionAtDepth(runs, 1485), { hole: '17-1/2 in', casing: '13.375 in' })
+  assert.deepEqual(sectionAtDepth(runs, 2000), { hole: '12-1/4 in', casing: '13.375 in' })
+  assert.deepEqual(sectionAtDepth(parseCasingSchedule('20 in @594 m; 13.375 in @1485 m'), 1600), { hole: '', casing: '13.375 in' })
 })
