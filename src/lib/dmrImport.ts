@@ -680,7 +680,7 @@ export interface DmrDepth {
  *  on most templates and "MD/TVD/BIT:" on others. A label whose next cell has no number (the "m" unit
  *  under the mud-properties "Depth/TVD" row) is skipped, and the search goes on to the next label. */
 export function extractDepth(rows: unknown[][]): { md: number; tvd: number } | null {
-  const label = /^(depth(\s*\/\s*tvd)?|md\s*\/\s*tvd)(\s*\/\s*bit)?\s*:?$/i
+  const label = /^(depth(\s*\/\s*tvd)?|md\s*\/\s*tvd|total\s*depth)(\s*\/\s*bit)?\s*:?$/i
   for (const row of rows) {
     for (let i = 0; i < row.length; i++) {
       if (!label.test(String(row[i] ?? "").trim())) continue
@@ -733,6 +733,69 @@ export function extractCasingSchedule(rows: unknown[][]): string {
     }
   }
   return runs.join("; ")
+}
+
+/** OGDCL "DAILY MORNING REPORT" layout (the DMR sheet of Kal-04 reports from October on): the cost
+ *  lines are chemical costs, "SLB. CHEM DAILY COST $" and "OGDCL CHEM. DAILY COST $", with the amount
+ *  in the cell to the right of the label. Its cumulatives are chemical-only, so they are not used to
+ *  chain the day-to-day figures; each day's amount is imported as it stands. */
+function isMorningReport(rows: unknown[][]): boolean {
+  return rows.some((row) => row.some((c) => /^slb\.?\s*chem\.?\s*daily\s*cost/i.test(String(c ?? "").trim())))
+}
+
+function morningCostLine(rows: unknown[][], re: RegExp): number | null {
+  for (const row of rows) {
+    const idx = row.findIndex((c) => re.test(String(c ?? "").trim()))
+    if (idx < 0) continue
+    for (let j = idx + 1; j < row.length; j++) {
+      const text = String(row[j] ?? "").trim()
+      if (text === "") continue
+      return parseAmount(text)
+    }
+  }
+  return null
+}
+
+/** The casing table on the daily morning report: "SIZE (INCH)" beside "SHOE AT (M)", one size per
+ *  row. Mixed sizes ("13 3/8") are read as decimals, and a liner's shoe/top range ("2350-2688") uses
+ *  its deepest figure. Returns the same schedule text as extractCasingSchedule. */
+export function extractMorningCasing(rows: unknown[][]): string {
+  const h = rows.findIndex((row) => row.some((c) => /^size\s*\(inch\)$/i.test(String(c ?? "").trim())))
+  if (h < 0) return ""
+  const sizeCol = rows[h].findIndex((c) => /^size\s*\(inch\)$/i.test(String(c ?? "").trim()))
+  const shoeCol = rows[h].findIndex((c, i) => i > sizeCol && /^shoe\s*at/i.test(String(c ?? "").trim()))
+  if (shoeCol < 0) return ""
+  const runs: string[] = []
+  for (let r = h + 1; r < Math.min(rows.length, h + 9); r++) {
+    const sizeText = String(rows[r]?.[sizeCol] ?? "").trim()
+    const shoeText = String(rows[r]?.[shoeCol] ?? "").trim()
+    const mixed = sizeText.match(/^(\d+)\s+(\d+)\/(\d+)$/)
+    const plain = sizeText.match(/^(\d+(?:\.\d+)?)/)
+    const size = mixed ? Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]) : plain ? Number(plain[1]) : null
+    const depths = (shoeText.replace(/,/g, "").match(/\d+(\.\d+)?/g) ?? []).map(Number)
+    if (size === null || !depths.length) continue
+    const run = `${size} in @${Math.max(...depths)} m`
+    if (!runs.includes(run)) runs.push(run)
+  }
+  return runs.join("; ")
+}
+
+/** Reads one day from the daily morning report layout: the cost rows and the depth/casing reading.
+ *  The hole size is not on this layout, so it is worked out from the casing schedule and depth. */
+function parseMorningReport(fileName: string, entryDate: string, rows: unknown[][]): { rows: DmrImportRow[]; gaps: DmrGap[]; depths: DmrDepth[] } {
+  const wellName = findLabelValue(rows, /^well\s*name\s*:?$/i) ?? ""
+  const mud = morningCostLine(rows, /^slb\.?\s*chem\.?\s*daily\s*cost/i) ?? 0
+  const ogdcl = morningCostLine(rows, /^ogdcl\s*chem\.?\s*daily\s*cost/i) ?? 0
+  const base = { fileName, entryDate, wellName, remarks: "", cumulative: null }
+  const out: DmrImportRow[] = [
+    { ...base, contractor: "MUD_CONTRACTOR", sourceLabel: "SLB", amount: mud },
+    { ...base, contractor: "OGDCL", sourceLabel: "OGDCL", amount: ogdcl },
+  ]
+  const depth = extractDepth(rows)
+  const depths: DmrDepth[] = depth
+    ? [{ fileName, entryDate, wellName, depthMd: depth.md, depthTvd: depth.tvd, holeSize: extractHoleSize(rows), casingSize: extractMorningCasing(rows) }]
+    : []
+  return { rows: out, gaps: [], depths }
 }
 
 async function parseOneFile(file: File): Promise<{ rows: DmrImportRow[]; gaps: DmrGap[]; depths: DmrDepth[] } | DmrImportError> {
@@ -812,6 +875,12 @@ async function parseOneFile(file: File): Promise<{ rows: DmrImportRow[]; gaps: D
     const dmrRows = dmrSheetName
       ? (XLSX.utils.sheet_to_json(wb.Sheets[dmrSheetName], { header: 1, raw: false, defval: "" }) as unknown[][])
       : []
+    if (isMorningReport(dmrRows)) {
+      const dateCell = findLabelValue(dmrRows, /^date\s*:?$/i) ?? ""
+      const morningDate = dateFromFileName(file.name) ?? parseDayMonthYear(dateCell) ?? parseMonthDayYear(dateCell)
+      if (!morningDate) return { fileName: file.name, error: "Could not determine a report date from the sheet or the filename." }
+      return parseMorningReport(file.name, morningDate, dmrRows)
+    }
     const dmrCost = dmrRows.length ? extractDmrSheetCostBlock(dmrRows) : null
     if (dmrCost) {
       const rows = dmrRows

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as XLSX from 'xlsx'
 import { budgetStatus, buildCostCentreTotals, rollup, buildMonthlySpendSeries, buildWellPhaseCosts } from '../src/lib/wellCost.ts'
-import { parseDmrFiles, buildDmrImportPlan, extractHoleSize, extractCasingSchedule, extractDepth } from '../src/lib/dmrImport.ts'
+import { parseDmrFiles, buildDmrImportPlan, extractHoleSize, extractCasingSchedule, extractDepth, extractMorningCasing } from '../src/lib/dmrImport.ts'
 import { normalizeWellName } from '../src/lib/wellNames.ts'
 import { holeSizeOnDate, depthOnDate, sectionAtDepth, parseCasingSchedule, deepestCasing } from '../src/types/wellDailyDepth.ts'
 
@@ -441,4 +441,16 @@ test('DMR well names match the registry when the field letter is left out', () =
   assert.equal(normalizeWellName('Sujawal South X-1'), normalizeWellName('Sujawal South-1'))
   assert.equal(normalizeWellName('Gurgalot X-1'), normalizeWellName('Gurgalot X-1'))
   assert.notEqual(normalizeWellName('Sujawal South X-1'), normalizeWellName('Sujawal South X-2'))
+})
+
+test('daily morning report: casing table, mixed sizes and TOTAL DEPTH', () => {
+  const rows = [
+    ['', '', '', '', 'SIZE (INCH)', '', 'SHOE AT (M)', '', 'PUMP # 1'],
+    ['', '', '', '', '20', '', '300', '', ''],
+    ['', '', '', '', '13 3/8', '', '1504', '', ''],
+    ['', '', '', '', '9 5/8', '', '2413', '', ''],
+    ['', '', '', '', '7" (SHOE / TOP)', '', '2350-2688', '', ''],
+  ]
+  assert.equal(extractMorningCasing(rows), '20 in @300 m; 13.375 in @1504 m; 9.625 in @2413 m; 7 in @2688 m')
+  assert.deepEqual(extractDepth([['', 'TOTAL DEPTH', '', '', '', '2690']]), { md: 2690, tvd: 2690 })
 })
