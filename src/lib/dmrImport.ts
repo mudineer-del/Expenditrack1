@@ -553,6 +553,14 @@ const CATCH_UP_ENTRIES: { well: string; entryDate: string; contractor: DmrContra
     amount: 11315.37,
     note: "Midgard catch-up, posted on 8 Oct 2026. Midgard Cost cumulative on the DMR sheet has no daily figure (DMR#1-12 sheets could not be read).",
   },
+  {
+    well: "KAL-04",
+    entryDate: "2026-11-24",
+    contractor: "OGDCL",
+    sourceLabel: "OGDCL chem catch-up",
+    amount: 82224,
+    note: "OGDCL chemical cost carried forward to 24 Nov 2026. The OGDCL CHEM. CUMMULATIVE COST on DMR-147 (24-11-2026) was 82,224.000, the running total before the day-by-day figures in these reports begin (26 Nov). Posted as one entry so the Kal-04 total matches the report's cumulative.",
+  },
 ]
 
 /** The WBM sheet carries two free-text narrative blocks, one row apart from their own
@@ -782,8 +790,8 @@ export function extractMorningCasing(rows: unknown[][]): string {
 
 /** Reads one day from the daily morning report layout: the cost rows and the depth/casing reading.
  *  The hole size is not on this layout, so it is worked out from the casing schedule and depth. */
-function parseMorningReport(fileName: string, entryDate: string, rows: unknown[][]): { rows: DmrImportRow[]; gaps: DmrGap[]; depths: DmrDepth[] } {
-  const wellName = findLabelValue(rows, /^well\s*name\s*:?$/i) ?? ""
+function parseMorningReport(fileName: string, entryDate: string, rows: unknown[][], fallbackWellName: string): { rows: DmrImportRow[]; gaps: DmrGap[]; depths: DmrDepth[] } {
+  const wellName = findLabelValue(rows, /^well\s*name\s*:?$/i) ?? fallbackWellName
   const mud = morningCostLine(rows, /^slb\.?\s*chem\.?\s*daily\s*cost/i) ?? 0
   const ogdcl = morningCostLine(rows, /^ogdcl\s*chem\.?\s*daily\s*cost/i) ?? 0
   const base = { fileName, entryDate, wellName, remarks: "", cumulative: null }
@@ -879,7 +887,12 @@ async function parseOneFile(file: File): Promise<{ rows: DmrImportRow[]; gaps: D
       const dateCell = findLabelValue(dmrRows, /^date\s*:?$/i) ?? ""
       const morningDate = dateFromFileName(file.name) ?? parseDayMonthYear(dateCell) ?? parseMonthDayYear(dateCell)
       if (!morningDate) return { fileName: file.name, error: "Could not determine a report date from the sheet or the filename." }
-      return parseMorningReport(file.name, morningDate, dmrRows)
+      // These reports have no "Well name" label. The DATE WISE sheet's title names the well ("at well Kal-04").
+      const dateWiseSheet = wb.SheetNames.find((s) => /date\s*wise\s*consumption/i.test(s))
+      const dateWiseText = dateWiseSheet
+        ? (XLSX.utils.sheet_to_json(wb.Sheets[dateWiseSheet], { header: 1, raw: false, defval: "" }) as unknown[][]).map((r) => r.map((c) => String(c ?? "")).join(" ")).join("\n")
+        : ""
+      return parseMorningReport(file.name, morningDate, dmrRows, dateWiseText.match(/at well\s+([a-z0-9-]+)/i)?.[1] ?? "")
     }
     const dmrCost = dmrRows.length ? extractDmrSheetCostBlock(dmrRows) : null
     if (dmrCost) {
