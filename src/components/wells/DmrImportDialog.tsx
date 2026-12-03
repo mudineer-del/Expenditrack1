@@ -23,6 +23,7 @@ import {
   type DmrImportError,
   type DmrImportRow,
   type DmrCumulativeCheck,
+  type DmrBaseline,
   type DmrDepth,
   type DmrReconciliation,
 } from "@/lib/dmrImport"
@@ -129,6 +130,8 @@ export function DmrImportDialog({
   const [reconciliations, setReconciliations] = useState<DmrReconciliation[]>([])
   const [cumulativeChecks, setCumulativeChecks] = useState<DmrCumulativeCheck[]>([])
   const [parsedDepths, setParsedDepths] = useState<DmrDepth[]>([])
+  const [baselines, setBaselines] = useState<DmrBaseline[]>([])
+  const [includeBaselines, setIncludeBaselines] = useState(false)
   const [acceptedReconciliations, setAcceptedReconciliations] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [fileCount, setFileCount] = useState(0)
@@ -199,6 +202,17 @@ export function DmrImportDialog({
     (r) => !r.alreadyLogged && acceptedReconciliations.has(reconciliationKey(r))
   )
 
+  // The optional cumulative baseline per mapped contractor (the running total before the batch's first
+  // report). Listed always, posted only when the importer ticks the option.
+  const baselineRows = useMemo(
+    () =>
+      baselines
+        .filter((b) => mapping[b.contractor])
+        .map((b) => ({ ...b, alreadyLogged: loggedAmounts.has(loggedAmountKey(b.entryDate, b.amount)) })),
+    [baselines, mapping, loggedAmounts]
+  )
+  const baselinesToAdd = includeBaselines ? baselineRows.filter((b) => !b.alreadyLogged) : []
+
   // Latest report cumulative per mapped contractor, beside what the app already holds for
   // that cost centre. The gap is what this import would still need to account for.
   const reconciliationSummary = useMemo(
@@ -225,6 +239,8 @@ export function DmrImportDialog({
     setReconciliations([])
     setCumulativeChecks([])
     setParsedDepths([])
+    setBaselines([])
+    setIncludeBaselines(false)
     setAcceptedReconciliations(new Set())
     setFileCount(0)
     setMapping({ OGDCL: "", MUD_CONTRACTOR: "", SECOND_CONTRACTOR: "" })
@@ -241,7 +257,9 @@ export function DmrImportDialog({
         reconciliations: parsedReconciliations,
         cumulativeChecks: parsedChecks,
         depths: parsedDepthRows,
+        baselines: parsedBaselines,
       } = await parseDmrFiles(files)
+      setBaselines(parsedBaselines)
       setParsedRows(rows)
       setGaps(parsedGaps)
       setErrors(parseErrors)
@@ -296,6 +314,18 @@ export function DmrImportDialog({
         createdByName,
       })
     }
+    for (const b of baselinesToAdd) {
+      toImport.push({
+        id: crypto.randomUUID(),
+        costCentreId: mapping[b.contractor],
+        entryDate: b.entryDate,
+        kind: "actual",
+        amount: b.amount,
+        notes: `Cumulative baseline: ${CONTRACTOR_LABELS[b.contractor]} running total ${fmtCurrency(b.cumulative, "USD")} on the first report (${b.fileName}) less that day's daily figure ${fmtCurrency(b.dailyAmount, "USD")}. Spend before these reports.`,
+        remarks: "",
+        createdByName,
+      })
+    }
     if (parsedDepths.length && onImportDepths) onImportDepths(parsedDepths)
     onImport(toImport)
     reset()
@@ -318,9 +348,14 @@ export function DmrImportDialog({
   const planFileNames = new Set(plan.map((r) => r.fileName))
   const depthOnlyRows = parsedDepths.filter((d) => !planFileNames.has(d.fileName))
   const depthByFile = new Map(parsedDepths.map((d) => [d.fileName, d]))
-  const reviewTableRows: ({ kind: "cost"; entryDate: string; key: string; row: (typeof plan)[number] } | { kind: "depth"; entryDate: string; key: string; depth: DmrDepth })[] = [
+  const reviewTableRows: (
+    | { kind: "cost"; entryDate: string; key: string; row: (typeof plan)[number] }
+    | { kind: "depth"; entryDate: string; key: string; depth: DmrDepth }
+    | { kind: "baseline"; entryDate: string; key: string; baseline: (typeof baselineRows)[number] }
+  )[] = [
     ...plan.map((row) => ({ kind: "cost" as const, entryDate: row.entryDate, key: `${row.fileName}-${row.entryDate}-${row.contractor}`, row })),
     ...depthOnlyRows.map((depth) => ({ kind: "depth" as const, entryDate: depth.entryDate, key: `depth-${depth.fileName}`, depth })),
+    ...baselineRows.map((baseline) => ({ kind: "baseline" as const, entryDate: baseline.entryDate, key: `baseline-${baseline.fileName}-${baseline.contractor}`, baseline })),
   ].sort((a, b) => a.entryDate.localeCompare(b.entryDate))
 
   return (
@@ -435,6 +470,11 @@ export function DmrImportDialog({
                 {acceptedReconciliationRows.length > 0 && (
                   <>
                     {" "}and {acceptedReconciliationRows.length} reconciliation entr{acceptedReconciliationRows.length !== 1 ? "ies" : "y"}
+                  </>
+                )}{" "}
+                {baselinesToAdd.length > 0 && (
+                  <>
+                    {" "}and {baselinesToAdd.length} cumulative baseline entr{baselinesToAdd.length !== 1 ? "ies" : "y"}
                   </>
                 )}{" "}
                 will be logged.
@@ -573,6 +613,19 @@ export function DmrImportDialog({
               </div>
             )}
 
+            {baselineRows.length > 0 && (
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-xs hover:bg-muted">
+                <Checkbox className="mt-0.5" checked={includeBaselines} onCheckedChange={(v) => setIncludeBaselines(v === true)} />
+                <span>
+                  <span className="font-medium text-foreground">Add cumulative baseline entries</span>
+                  <span className="text-muted-foreground">
+                    {" "}— the running total spent before the first report of each contractor in this batch, dated the day before
+                    that report. Off by default: tick only when the history before these reports is not already in the app.
+                  </span>
+                </span>
+              </label>
+            )}
+
             {reviewTableRows.length > 0 && (
               <div className="max-h-64 overflow-y-auto rounded-lg border">
                 <Table>
@@ -584,6 +637,7 @@ export function DmrImportDialog({
                       <TableHead>Casing</TableHead>
                       <TableHead>Contractor</TableHead>
                       <TableHead className="text-right">Amount</TableHead>
+                      <TableHead className="text-right">Cumulative</TableHead>
                       <TableHead>Status</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -598,8 +652,32 @@ export function DmrImportDialog({
                             <TableCell className="text-muted-foreground">{deepestCasing(item.depth.casingSize) || "—"}</TableCell>
                             <TableCell className="text-muted-foreground">—</TableCell>
                             <TableCell className="text-right text-muted-foreground">—</TableCell>
+                            <TableCell className="text-right text-muted-foreground">—</TableCell>
                             <TableCell>
                               <Badge variant="outline">Depth only — cost not read</Badge>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      }
+                      if (item.kind === "baseline") {
+                        const b = item.baseline
+                        const btarget = costCentres.find((c) => c.id === mapping[b.contractor])
+                        return (
+                          <TableRow key={item.key}>
+                            <TableCell>{b.entryDate}</TableCell>
+                            <TableCell className="text-right text-muted-foreground">—</TableCell>
+                            <TableCell className="text-muted-foreground">—</TableCell>
+                            <TableCell className="text-muted-foreground">—</TableCell>
+                            <TableCell>
+                              {CONTRACTOR_LABELS[b.contractor]} baseline
+                              {btarget && <span className="text-muted-foreground"> → {btarget.costCentre}</span>}
+                            </TableCell>
+                            <TableCell className="text-right tabular-nums">{fmtCurrency(b.amount, btarget?.currency || "USD")}</TableCell>
+                            <TableCell className="text-right tabular-nums">{fmtCurrency(b.cumulative, btarget?.currency || "USD")}</TableCell>
+                            <TableCell>
+                              {b.alreadyLogged && <Badge variant="outline">Already logged — skipped</Badge>}
+                              {!b.alreadyLogged && includeBaselines && <Badge variant="secondary">Baseline — will be added</Badge>}
+                              {!b.alreadyLogged && !includeBaselines && <Badge variant="outline">Baseline — not added</Badge>}
                             </TableCell>
                           </TableRow>
                         )
@@ -617,6 +695,9 @@ export function DmrImportDialog({
                             {target && <span className="text-muted-foreground"> → {target.costCentre}</span>}
                           </TableCell>
                           <TableCell className="text-right tabular-nums">{fmtCurrency(r.amount, target?.currency || "USD")}</TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {r.cumulative === null ? "—" : fmtCurrency(r.cumulative, target?.currency || "USD")}
+                          </TableCell>
                           <TableCell>
                             {r.status === "new" && <Badge variant="secondary">New</Badge>}
                             {r.status === "remarks-update" && <Badge variant="secondary">Remarks will be added</Badge>}
@@ -644,12 +725,12 @@ export function DmrImportDialog({
           </Button>
           <Button
             onClick={handleConfirm}
-            disabled={submitting || (!importable.length && !acceptedReconciliationRows.length)}
+            disabled={submitting || (!importable.length && !acceptedReconciliationRows.length && !baselinesToAdd.length)}
           >
             <Upload />{" "}
-            {importable.length + acceptedReconciliationRows.length
-              ? `Import ${importable.length + acceptedReconciliationRows.length} entr${
-                  importable.length + acceptedReconciliationRows.length !== 1 ? "ies" : "y"
+            {importable.length + acceptedReconciliationRows.length + baselinesToAdd.length
+              ? `Import ${importable.length + acceptedReconciliationRows.length + baselinesToAdd.length} entr${
+                  importable.length + acceptedReconciliationRows.length + baselinesToAdd.length !== 1 ? "ies" : "y"
                 }`
               : "Nothing to import"}
           </Button>

@@ -493,13 +493,29 @@ function extractDmrSheetCostBlock(rows: unknown[][]): DmrSheetCost | null {
 
 /** Day to day for the cumulative-carrying series (SLB and OGDCL). Each report's amount is the change
  *  in its cumulative since the previous kept report of the same well and contractor. The first kept
- *  report is the opening balance: its cumulative is posted on its own date, so the series adds up to
- *  the latest cumulative. A report whose cumulative goes back, or that shares a date with a different
- *  cumulative, is left out and reported, so one bad file cannot distort the chain. Re-importing a
- *  later report on its own would repost the opening balance, so import a well's reports from its
- *  first report onward. */
-function applyDayToDay(rows: DmrImportRow[]): { rows: DmrImportRow[]; skipped: DmrImportError[] } {
+ *  report is the baseline and posts its own daily figure, not its running total, because the history
+ *  before it is not in the batch. A report whose cumulative reads 0 or goes back, or that shares a
+ *  date with a different cumulative, is left out and reported, so one bad cell cannot reset the chain. */
+/** The running total spent before the first report of a series in this batch (its cumulative less its own
+ *  daily figure), offered as an optional entry dated the day before that report. Nothing is posted unless
+ *  the importer chooses to add it. */
+export interface DmrBaseline {
+  contractor: DmrContractor
+  wellName: string
+  /** The day before the series' first report in this batch. */
+  entryDate: string
+  /** The first report's own daily figure, which is posted on its date. */
+  dailyAmount: number
+  /** The running total on the first report's date, as the report shows it. */
+  cumulative: number
+  /** The amount of the baseline: cumulative less the daily figure. */
+  amount: number
+  fileName: string
+}
+
+function applyDayToDay(rows: DmrImportRow[]): { rows: DmrImportRow[]; skipped: DmrImportError[]; baselines: DmrBaseline[] } {
   const skipped: DmrImportError[] = []
+  const baselines: DmrBaseline[] = []
   const groups = new Map<string, DmrImportRow[]>()
   for (const r of rows) {
     const key = normalizeWellName(r.wellName)
@@ -517,6 +533,12 @@ function applyDayToDay(rows: DmrImportRow[]): { rows: DmrImportRow[]; skipped: D
       const chain: DmrImportRow[] = []
       for (const r of sorted) {
         const cum = r.cumulative as number
+        // A zero cumulative is not a reading of the running total (it is a blank or unfilled cell). Letting
+        // it become the baseline would post the whole running total as the next day's spend.
+        if (cum <= 0.005) {
+          skipped.push({ fileName: r.fileName, error: `${label} cumulative reads 0, so this report is left out of the day-to-day ${label} figures.` })
+          continue
+        }
         const prev = chain[chain.length - 1]
         if (prev && prev.entryDate === r.entryDate) {
           if (Math.abs(cum - (prev.cumulative as number)) > 0.005)
@@ -527,16 +549,22 @@ function applyDayToDay(rows: DmrImportRow[]): { rows: DmrImportRow[]; skipped: D
           skipped.push({ fileName: r.fileName, error: `${label} cumulative (${cum}) is lower than the previous report's (${prev.cumulative}), so this report is left out of the day-to-day ${label} figures.` })
           continue
         }
-        // The start: the first report's cumulative is the opening balance, posted on its own date.
+        // The first kept report is the baseline. It posts its own daily figure, not its running total:
+        // the history before it is not in this batch, so the total would be counted as one day's spend.
         // Every later report posts the change in cumulative since the previous kept report.
-        const amount = prev ? Math.round((cum - (prev.cumulative as number)) * 100) / 100 : cum
+        const amount = prev ? Math.round((cum - (prev.cumulative as number)) * 100) / 100 : r.amount
+        if (!prev) {
+          const baseline = Math.round((cum - r.amount) * 100) / 100
+          if (baseline > 0.005)
+            baselines.push({ contractor, wellName: r.wellName, entryDate: addDays(r.entryDate, -1), dailyAmount: r.amount, cumulative: cum, amount: baseline, fileName: r.fileName })
+        }
         chain.push({ ...r, amount })
       }
       out.push(...chain)
     }
     out.push(...others)
   }
-  return { rows: out, skipped }
+  return { rows: out, skipped, baselines }
 }
 
 /** One-off catch-ups for wells whose early daily reports can't be read. Each is a cost the rig's
@@ -1127,6 +1155,7 @@ export async function parseDmrFiles(
   reconciliations: DmrReconciliation[]
   cumulativeChecks: DmrCumulativeCheck[]
   depths: DmrDepth[]
+  baselines: DmrBaseline[]
 }> {
   const results = await Promise.all(files.map(async (file) => ({ file, result: await parseOneFile(file) })))
   const rows: DmrImportRow[] = []
@@ -1165,5 +1194,5 @@ export async function parseDmrFiles(
       cumulative: null,
     })
   }
-  return { rows, gaps, errors, reconciliations: computeReconciliations(rows), cumulativeChecks: computeCumulativeChecks(rows), depths }
+  return { rows, gaps, errors, reconciliations: computeReconciliations(rows), cumulativeChecks: computeCumulativeChecks(rows), depths, baselines: dayToDay.baselines }
 }

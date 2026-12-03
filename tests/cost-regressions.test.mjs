@@ -21,8 +21,8 @@ test('DMR reads the report date from the filename and retains OGDCL sub-header c
   const result = await parseDmrFiles([report('20-Aug-26', { name: '2026-08-21-report.xlsx' })])
   assert.deepEqual(result.errors, [])
   assert.equal(result.rows.length, 2)
-  // The first report is the opening balance, so OGDCL posts its cumulative.
-  assert.equal(result.rows.find(r => r.contractor === 'OGDCL').amount, 200)
+  // The first report is the baseline, so OGDCL posts its own daily figure, not its cumulative.
+  assert.equal(result.rows.find(r => r.contractor === 'OGDCL').amount, 20)
   assert.ok(result.rows.every(r => r.entryDate === '2026-08-21'))
 })
 
@@ -39,7 +39,7 @@ test('DMR day to day: each SLB amount is the change in cumulative, and a conflic
     report('4-Sep-26', { cumulative: 140 }),
   ])
   const slb = result.rows.filter(r => r.contractor === 'MUD_CONTRACTOR').sort((a, b) => a.entryDate.localeCompare(b.entryDate))
-  assert.deepEqual(slb.map(r => [r.entryDate, r.amount]), [['2026-09-01', 100], ['2026-09-04', 40]])
+  assert.deepEqual(slb.map(r => [r.entryDate, r.amount]), [['2026-09-01', 10], ['2026-09-04', 40]])
   assert.deepEqual(result.errors.map(e => e.fileName), ['duplicate.xlsx'])
   // Day to day replaces the lump-sum reconciliation suggestion.
   assert.deepEqual(result.reconciliations, [])
@@ -290,11 +290,10 @@ test('DMR: OGDCL is read from the DMR sheet when the OBM sheet has no OGDCL line
   const result = await parseDmrFiles([file])
   assert.deepEqual(result.errors, [])
   const ogdcl = result.rows.find((r) => r.contractor === 'OGDCL' && r.entryDate === '2026-10-10')
-  // A single report is its own opening balance, so its OGDCL amount is its cumulative.
-  assert.equal(ogdcl.amount, 63953.25)
+  // A single report is the baseline: it posts its own daily figure, not its running total.
+  assert.equal(ogdcl.amount, 3016.93)
   assert.equal(ogdcl.cumulative, 63953.25)
-  // Opening balance: the SLB cumulative of the single report.
-  assert.equal(result.rows.find((r) => r.contractor === 'MUD_CONTRACTOR').amount, 133243.15)
+  assert.equal(result.rows.find((r) => r.contractor === 'MUD_CONTRACTOR').amount, 2437.10)
   assert.equal(result.rows.find((r) => r.sourceLabel === 'OGDCL catch-up'), undefined)
   const midgard = result.rows.find((r) => r.sourceLabel === 'Midgard catch-up')
   assert.equal(midgard.contractor, 'SECOND_CONTRACTOR')
@@ -309,7 +308,8 @@ test('DMR: a report with only the DMR sheet imports SLB from the engineer rows, 
   const result = await parseDmrFiles([file])
   assert.deepEqual(result.errors, [])
   assert.equal(result.rows.find((r) => r.contractor === 'MUD_CONTRACTOR').entryDate, '2026-09-27')
-  assert.equal(result.rows.find((r) => r.contractor === 'MUD_CONTRACTOR').amount, 67507.95)
+  // First report in the batch is the baseline: its own daily figure is posted, not the running total.
+  assert.equal(result.rows.find((r) => r.contractor === 'MUD_CONTRACTOR').amount, 31995.4)
   assert.equal(result.rows.find((r) => r.contractor === 'MUD_CONTRACTOR').cumulative, 67507.95)
   assert.equal(result.rows.find((r) => r.contractor === 'OGDCL').amount, 24723.39)
   assert.ok(result.gaps.some((g) => g.contractor === 'SECOND_CONTRACTOR' && g.cumulativeOnFile === '11315.37'))
@@ -453,4 +453,32 @@ test('daily morning report: casing table, mixed sizes and TOTAL DEPTH', () => {
   ]
   assert.equal(extractMorningCasing(rows), '20 in @300 m; 13.375 in @1504 m; 9.625 in @2413 m; 7 in @2688 m')
   assert.deepEqual(extractDepth([['', 'TOTAL DEPTH', '', '', '', '2690']]), { md: 2690, tvd: 2690 })
+})
+
+test('DMR day to day: a zero cumulative is not a baseline, and the first readable report posts its daily figure', async () => {
+  const result = await parseDmrFiles([
+    report('24-Sep-26', { name: 'DMR-86.xlsx', daily: 0, cumulative: 0 }),
+    report('25-Sep-26', { name: 'DMR-87.xlsx', daily: 665.61, cumulative: 442184.63 }),
+    report('26-Sep-26', { name: 'DMR-88.xlsx', daily: 665.61, cumulative: 442850.24 }),
+  ])
+  const slb = result.rows.filter(r => r.contractor === 'MUD_CONTRACTOR').sort((a, b) => a.entryDate.localeCompare(b.entryDate))
+  assert.deepEqual(slb.map(r => [r.entryDate, r.amount]), [['2026-09-25', 665.61], ['2026-09-26', 665.61]])
+  assert.ok(result.errors.some(e => e.fileName === 'DMR-86.xlsx' && /reads 0/.test(e.error)))
+})
+
+test('DMR day to day: a single report with a large running total posts its daily figure, never the total', async () => {
+  const result = await parseDmrFiles([report('25-Sep-26', { name: 'DMR-87.xlsx', daily: 665.61, cumulative: 442184.63 })])
+  assert.equal(result.rows.find(r => r.contractor === 'MUD_CONTRACTOR').amount, 665.61)
+})
+
+test('DMR baseline: the running total before the first report is offered separately, dated the day before, and not posted as a row', async () => {
+  const result = await parseDmrFiles([
+    report('24-Sep-26', { name: 'DMR-86.xlsx', daily: 0, cumulative: 0 }),
+    report('25-Sep-26', { name: 'DMR-87.xlsx', daily: 665.61, cumulative: 442184.63 }),
+  ])
+  const base = result.baselines.find(b => b.contractor === 'MUD_CONTRACTOR')
+  assert.equal(base.entryDate, '2026-09-24')
+  assert.equal(base.amount, 441519.02)
+  assert.equal(base.dailyAmount, 665.61)
+  assert.equal(result.rows.filter(r => r.contractor === 'MUD_CONTRACTOR').find(r => r.entryDate === '2026-09-24'), undefined)
 })
