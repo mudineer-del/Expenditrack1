@@ -34,14 +34,18 @@ import {
 } from "@/hooks/useWellCostTransactions"
 import { useWellsQuery } from "@/hooks/useWells"
 import { useWellDailyDepthsQuery } from "@/hooks/useWellDailyDepths"
+import { useWellMilestonesQuery } from "@/hooks/useWellMilestones"
 import type { WellCostTransaction, WellCostTransactionKind } from "@/types/wellCost"
 import {
+  casingSizeFromLabel,
   casingSizeOnDate,
   deepestCasing,
   depthOnDate,
   holeSizeOnDate,
   sectionAtDepth,
+  sectionFromMilestones,
   wellCasingRuns,
+  type CasingMilestone,
   type WellDailyDepth,
 } from "@/types/wellDailyDepth"
 
@@ -100,14 +104,29 @@ export default function WellCostDailyLogPage() {
   // its own shows the last one before it, in italics.
   const holeOnDate = (date: string) => holeSizeOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
   const casingOnDate = (date: string) => casingSizeOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
-  // Hole and casing follow the depth from the well's casing schedule; a day with no depth, or a depth
-  // the schedule does not cover, falls back to the readings saved for the day.
+  // Hole and casing follow the depth and the Well Data casing runs (the casing and liner milestones with an
+  // actual depth and date). Where those do not cover the day, they fall back to the casing schedule in the
+  // DMR readings, then to the readings saved for the day.
+  const milestonesQuery = useWellMilestonesQuery()
+  const casingMilestones = useMemo<CasingMilestone[]>(
+    () =>
+      (milestonesQuery.data ?? [])
+        .filter((m) => m.wellId === costCentre?.wellId && m.actualDepth !== "" && m.actualDate)
+        .flatMap((m) => {
+          const size = casingSizeFromLabel(m.label)
+          return size ? [{ size, depth: Number(m.actualDepth), date: m.actualDate }] : []
+        }),
+    [milestonesQuery.data, costCentre]
+  )
   const casingRuns = useMemo(() => wellCasingRuns(depthsQuery.data ?? [], costCentre?.wellId ?? ""), [depthsQuery.data, costCentre])
+  const depthOn = (date: string) => depthOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
   const sectionOn = (date: string) => {
     const d = depthOn(date)
-    return d && d.depthMd !== "" ? sectionAtDepth(casingRuns, Number(d.depthMd)) : { hole: "", casing: "" }
+    if (!d || d.depthMd === "") return { hole: "", casing: "" }
+    const fallback = sectionAtDepth(casingRuns, Number(d.depthMd))
+    const fromWellData = sectionFromMilestones(casingMilestones, Number(d.depthMd), date)
+    return { hole: fromWellData.hole || fallback.hole, casing: fromWellData.casing || fallback.casing }
   }
-  const depthOn = (date: string) => depthOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
 
   // The depth recorded on a day itself, if any.
   const dayReadings = useMemo(() => {

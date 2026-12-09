@@ -482,3 +482,24 @@ test('DMR baseline: the running total before the first report is offered separat
   assert.equal(base.dailyAmount, 665.61)
   assert.equal(result.rows.filter(r => r.contractor === 'MUD_CONTRACTOR').find(r => r.entryDate === '2026-09-24'), undefined)
 })
+
+test('Well Data casing labels give the casing size, and a day shows the casing and hole from the Well Data runs', async () => {
+  const { casingSizeFromLabel, sectionFromMilestones } = await import('../src/types/wellDailyDepth.ts')
+  assert.equal(casingSizeFromLabel('20" casing'), '20')
+  assert.equal(casingSizeFromLabel('13-3/8" Casing'), '13.375')
+  assert.equal(casingSizeFromLabel('9-5/8" Casing'), '9.625')
+  assert.equal(casingSizeFromLabel('7" iner'), '7')
+  assert.equal(casingSizeFromLabel('Spud'), null)
+  const runs = [
+    { size: '20', depth: 90, date: '2026-09-21' },
+    { size: '13.375', depth: 732, date: '2026-06-30' },
+    { size: '9.625', depth: 2052, date: '2026-09-18' },
+    { size: '7', depth: 2676, date: '2026-10-15' },
+  ]
+  // Drilling below the 9-5/8" shoe on 14 Oct: 9-5/8" is in place, the 7" liner is not yet set, and the hole is for the 7" shoe.
+  assert.deepEqual(sectionFromMilestones(runs, 2676, '2026-10-14'), { hole: '8-1/2 in', casing: '9.625 in' })
+  // The 7" liner is set on 15 Oct.
+  assert.deepEqual(sectionFromMilestones(runs, 2676, '2026-10-15'), { hole: '8-1/2 in', casing: '7 in' })
+  // Before the 20" casing was set, the 13-3/8" shoe is in place and the hole below it is 17-1/2".
+  assert.deepEqual(sectionFromMilestones(runs, 500, '2026-06-25'), { hole: '17-1/2 in', casing: '' })
+})

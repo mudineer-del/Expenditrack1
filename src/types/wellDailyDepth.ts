@@ -102,6 +102,41 @@ export function sectionAtDepth(runs: CasingRun[], depth: number): { hole: string
   }
 }
 
+/** A casing or liner run taken from the Well Data milestones: its size, shoe depth, and the date it was set. */
+export interface CasingMilestone {
+  size: string
+  depth: number
+  date: string
+}
+
+/** The casing size in inches from a Well Data label such as `20" casing`, `13-3/8" Casing` or `7" iner`
+ *  ("20", "13.375", "9.625", "7"). null when the label is not a casing or liner run. */
+export function casingSizeFromLabel(label: string): string | null {
+  // "iner" is accepted too: the field milestones are written that way ("7" iner").
+  if (!/casing|\bl?iner\b/i.test(label)) return null
+  const m = label.match(/(\d+)(?:\s*-\s*(\d+)\s*\/\s*(\d+))?\s*(?:"|in\b|inch)/i)
+  if (!m) return null
+  const whole = Number(m[1])
+  const size = m[2] && m[3] ? whole + Number(m[2]) / Number(m[3]) : whole
+  return String(size)
+}
+
+/** Hole and casing for a day from the Well Data casing runs. The casing in place is the deepest shoe at
+ *  or above the depth that was set on or before the day. The hole is the one for the next shoe at or below
+ *  the depth, whenever it was set. "" for a part the runs do not cover. */
+export function sectionFromMilestones(runs: CasingMilestone[], depth: number, date: string): { hole: string; casing: string } {
+  let casing: CasingMilestone | null = null
+  let next: CasingMilestone | null = null
+  for (const r of runs) {
+    if (r.date <= date && r.depth <= depth && (!casing || r.depth > casing.depth)) casing = r
+    if (r.depth >= depth && (!next || r.depth < next.depth)) next = r
+  }
+  return {
+    hole: next ? (HOLE_FOR_CASING[next.size] ?? "") : "",
+    casing: casing ? `${casing.size} in` : "",
+  }
+}
+
 /** The deepest casing run in a saved schedule, as "13.375 in". "" when there is none. */
 export function deepestCasing(text: string): string {
   const runs = parseCasingSchedule(text)
