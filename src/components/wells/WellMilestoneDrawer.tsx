@@ -23,6 +23,8 @@ const schema = z.object({
   actualDate: z.string().optional(),
   plannedDepth: z.coerce.number().min(0).optional(),
   actualDepth: z.coerce.number().min(0).optional(),
+  mudSystem: z.string().optional(),
+  mudSg: z.coerce.number().min(0, "Must be 0 or more").max(3, "Check the mud SG").optional(),
   notes: z.string().optional(),
 })
 
@@ -36,6 +38,8 @@ function toValues(m: WellMilestone): FormInput {
     actualDate: m.actualDate,
     plannedDepth: m.plannedDepth === "" ? undefined : Number(m.plannedDepth),
     actualDepth: m.actualDepth === "" ? undefined : Number(m.actualDepth),
+    mudSystem: m.mudSystem,
+    mudSg: m.mudSg === "" ? undefined : Number(m.mudSg),
     notes: m.notes,
   }
 }
@@ -86,6 +90,8 @@ export function WellMilestoneDrawer({
       actualDate: values.actualDate || "",
       plannedDepth: values.plannedDepth ?? "",
       actualDepth: values.actualDepth ?? "",
+      mudSystem: values.mudSystem?.trim() || "",
+      mudSg: values.mudSg ?? "",
       notes: values.notes || "",
       sortOrder: entry?.sortOrder ?? nextSortOrder,
     }
@@ -165,6 +171,34 @@ export function WellMilestoneDrawer({
                       <FormLabel>Actual Depth (m)</FormLabel>
                       <FormControl>
                         <Input type="number" step="0.1" {...field} value={(field.value as number | undefined) ?? ""} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <FormField
+                  control={form.control}
+                  name="mudSystem"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Mud System</FormLabel>
+                      <FormControl>
+                        <Input {...field} value={field.value ?? ""} placeholder="e.g. Bentonite Spud" />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="mudSg"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Mud SG</FormLabel>
+                      <FormControl>
+                        <Input type="number" step="0.01" {...field} value={(field.value as number | undefined) ?? ""} placeholder="e.g. 1.08" />
                       </FormControl>
                       <FormMessage />
                     </FormItem>

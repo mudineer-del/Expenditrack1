@@ -126,6 +126,8 @@ export function WellDataDialog({
                   <TableHead>Actual Date</TableHead>
                   <TableHead className="text-right">Planned Depth</TableHead>
                   <TableHead className="text-right">Actual Depth</TableHead>
+                  <TableHead>Mud System</TableHead>
+                  <TableHead className="text-right">Mud SG</TableHead>
                   <TableHead></TableHead>
                 </TableRow>
               </TableHeader>
@@ -151,6 +153,12 @@ export function WellDataDialog({
                           <span>{m.actualDepth === "" ? "—" : `${m.actualDepth} m`}</span>
                           {depthDelta !== null && <DeltaBadge delta={depthDelta} unit="m" />}
                         </div>
+                      </TableCell>
+                      <TableCell className="max-w-40 truncate text-muted-foreground" title={m.mudSystem || undefined}>
+                        {m.mudSystem || "—"}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums text-muted-foreground">
+                        {m.mudSg === "" ? "—" : Number(m.mudSg).toFixed(2)}
                       </TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">

@@ -472,6 +472,21 @@ test('after a casing is registered the hole follows it unless the report gives a
   assert.equal(holeInForce([day('2026-10-01', { holeCasingSize: '12-1/4 in' })], 'w1', '2026-10-03', [{ size: '16', depth: 900, date: '2026-10-02' }]), '')
 })
 
+test('well data rows keep mud system and mud SG through save and load', async () => {
+  const { toWellMilestoneRow, fromWellMilestoneRow, blankWellMilestone } = await import('../src/types/wellMilestone.ts')
+  const m = { ...blankWellMilestone('w1', 0), label: '9-5/8" Casing', mudSystem: 'Bentonite Spud', mudSg: 1.08 }
+  const row = toWellMilestoneRow(m)
+  assert.equal(row.mud_system, 'Bentonite Spud')
+  assert.equal(row.mud_sg, 1.08)
+  const back = fromWellMilestoneRow({ ...row, well_id: 'w1' })
+  assert.equal(back.mudSystem, 'Bentonite Spud')
+  assert.equal(back.mudSg, 1.08)
+  // Blank mud fields are saved as null and read back as "".
+  const blank = fromWellMilestoneRow(toWellMilestoneRow(blankWellMilestone('w1', 1)))
+  assert.equal(blank.mudSystem, '')
+  assert.equal(blank.mudSg, '')
+})
+
 test('depth stays in force until a later report changes it', () => {
   const r = (entryDate, depthMd, wellId = 'w1') => ({ wellId, entryDate, depthMd, depthTvd: depthMd, holeCasingSize: '', source: 'import' })
   const depths = [r('2026-10-01', 250), r('2026-10-03', ''), r('2026-10-06', 294), r('2026-10-07', 900, 'w2')]
