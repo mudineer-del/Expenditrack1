@@ -75,6 +75,16 @@ interface CostCentreDrawerState {
 
 const BLANK_DRAWER_STATE: CostCentreDrawerState = { open: false, item: null, departmentId: "", serviceCategoryId: "", readOnly: false }
 
+/** Display order only: Waste Management sits directly beneath Drilling Fluids on the Structure tab. */
+function placeWasteManagementUnderDrillingFluids<T extends { name: string }>(list: T[]): T[] {
+  const waste = list.find((s) => s.name === "Waste Management")
+  const fluidsIndex = list.findIndex((s) => s.name === "Drilling Fluids")
+  if (!waste || fluidsIndex < 0) return list
+  const rest = list.filter((s) => s !== waste)
+  rest.splice(rest.findIndex((s) => s.name === "Drilling Fluids") + 1, 0, waste)
+  return rest
+}
+
 /** The Well Cost workspace: pick a well, see its budget/actual/commitments/available roll
  *  up at the well level, then drill into one department tab at a time down to individual
  *  Cost/Fund Centre rows grouped by service category. */
@@ -541,9 +551,11 @@ export default function WellCostStructurePage() {
               {tabs.map((dept) => {
                 const deptItems = wellCostCentres.filter((c) => c.departmentId === dept.id)
                 const deptRollup = rollup(deptItems, costCentreTotals)
-                const deptServiceCategories = serviceCategories
-                  .filter((s) => s.departmentId === dept.id)
-                  .sort((a, b) => a.sortOrder - b.sortOrder)
+                const deptServiceCategories = placeWasteManagementUnderDrillingFluids(
+                  serviceCategories
+                    .filter((s) => s.departmentId === dept.id)
+                    .sort((a, b) => a.sortOrder - b.sortOrder)
+                )
                 const grouped = groupByServiceCategory(deptItems)
                 const q = search.trim().toLowerCase()
 
