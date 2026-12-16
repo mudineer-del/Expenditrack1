@@ -463,6 +463,11 @@ export default function WellCostDailyLogPage() {
           defaultKind={drawer.defaultKind}
           createdByName={user?.name || ""}
           readOnly={drawer.readOnly}
+          siteOnDate={(date) => ({
+            depth: fmtDayDepth(depthOn(date)),
+            hole: sectionOn(date).hole || holeOnDate(date),
+            casing: sectionOn(date).casing || deepestCasing(casingOnDate(date)),
+          })}
           onOpenChange={(v) => !v && setDrawer(BLANK_DRAWER)}
           onSubmit={handleSave}
         />

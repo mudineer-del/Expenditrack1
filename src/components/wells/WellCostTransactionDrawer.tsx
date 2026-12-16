@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   Dialog,
@@ -46,6 +47,7 @@ export function WellCostTransactionDrawer({
   defaultKind,
   createdByName,
   readOnly = false,
+  siteOnDate,
   onOpenChange,
   onSubmit,
 }: {
@@ -57,6 +59,8 @@ export function WellCostTransactionDrawer({
   createdByName: string
   /** Non-Admins/Editors get the same form disabled, read-only, no Save — the "View" action. */
   readOnly?: boolean
+  /** The well's depth, hole size and casing on a date. Shown read-only for now; editing comes later. */
+  siteOnDate?: (date: string) => { depth: string; hole: string; casing: string }
   onOpenChange: (open: boolean) => void
   onSubmit: (values: WellCostTransaction) => void
 }) {
@@ -66,6 +70,8 @@ export function WellCostTransactionDrawer({
     resolver: zodResolver(schema),
     defaultValues: toValues(entry ?? blank()),
   })
+  const watchedDate = form.watch("entryDate")
+  const site = siteOnDate ? siteOnDate(watchedDate || "") : null
 
   // Re-initialize only when a *different* entry (or cost centre/kind) is being opened — not
   // on every open/close toggle, so an accidental close (Escape, click outside) while filling
@@ -145,6 +151,25 @@ export function WellCostTransactionDrawer({
                 )}
               />
             </div>
+            {site && (
+              <div className="grid grid-cols-2 gap-3 rounded-md border bg-muted/40 p-3">
+                <p className="col-span-2 text-xs font-medium text-muted-foreground">
+                  Well on this day — from the depth readings and Well Data
+                </p>
+                <div className="col-span-2 grid gap-1.5">
+                  <Label className="text-xs">Depth MD / TVD (m)</Label>
+                  <Input readOnly value={site.depth || "—"} className="tabular-nums" />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label className="text-xs">Hole size</Label>
+                  <Input readOnly value={site.hole || "—"} />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label className="text-xs">Casing</Label>
+                  <Input readOnly value={site.casing || "—"} />
+                </div>
+              </div>
+            )}
             <FormField
               control={form.control}
               name="amount"
