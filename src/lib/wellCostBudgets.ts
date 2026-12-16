@@ -136,6 +136,23 @@ export function wbsBreakupRows(
   return Array.from(rows.values())
 }
 
+/** Default budgets for specific drilling cost centres, applied whenever the AFE has their WBS
+ *  group's code. "fixed" is an amount; "percent" is a share of the group's whole AFE budget
+ *  (original plus supplementaries). A budget typed into the centre's own dialog still overrides these. */
+export const DEFAULT_COST_CENTRE_ALLOCATIONS: Record<string, { fixed: number } | { percent: number }> = {
+  "DRFD02/01": { fixed: 36000 },
+  "DRFD02/02": { percent: 5 },
+  "DRFD02/03": { percent: 5 },
+}
+
+/** The default allocation for a cost centre, or null when none is set for it. */
+export function defaultAllocationFor(costCentre: string, groupAfeTotal: number): number | null {
+  const rule = DEFAULT_COST_CENTRE_ALLOCATIONS[(costCentre || "").trim()]
+  if (!rule) return null
+  if ("fixed" in rule) return rule.fixed
+  return Math.round(((groupAfeTotal * rule.percent) / 100) * 100) / 100
+}
+
 /** Works out each cost centre's WBS code and budget from the well's AFEs, for drilling and
  *  completion alike. Precedence, per centre:
  *  - WBS code: the AFE code (see afeCodeFor) when one fits; otherwise the fund centre as entered.
@@ -164,7 +181,7 @@ export function applyAfeBudgets(centres: WellCostCentre[], afes: WellAfe[]): Wel
     const found = wbsBudgetFor(afes, members[0].wellId, code, members[0].currency)
     if (!found) continue
     if (found.description) members.forEach((m) => descriptionById.set(m.id, found.description))
-    members.forEach((m) => shareById.set(m.id, found.total / members.length))
+    members.forEach((m) => shareById.set(m.id, defaultAllocationFor(m.costCentre, found.total) ?? found.total / members.length))
   }
 
   return centres.map((c) => {

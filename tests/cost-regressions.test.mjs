@@ -251,6 +251,27 @@ test('AFE WBS code and budget are imported for drilling and completion centres u
   assert.equal(drilling.plannedBudget, 1000)
 })
 
+test('DRFD02 waste centres default to fixed and percentage shares of the DRFD02 AFE', async () => {
+  const { applyAfeBudgets } = await import('../src/lib/wellCostBudgets.ts')
+  const afes = [{
+    id: 'a1', wellId: 'w1', afeType: 'Original', currency: 'USD', preferredCurrency: 'USD', conversionRate: '', converted: false,
+    lines: [{ id: 'l1', code: '22040AW001E2603-DRFD02', description: 'Waste management', estimate: 182574, contingency: 0 }],
+  }]
+  const centre = (costCentre, over = {}) => ({
+    id: costCentre, wellId: 'w1', departmentId: 'd', serviceCategoryId: 's', costCentre, fundCentre: '',
+    description: '', plannedBudget: 0, budgetOverride: '', descriptionOverride: '', currency: 'USD', ...over,
+  })
+  const budgets = applyAfeBudgets(
+    [centre('DRFD02/01'), centre('DRFD02/02'), centre('DRFD02/03')],
+    afes
+  ).map((c) => c.plannedBudget)
+  assert.deepEqual(budgets, [36000, 9128.7, 9128.7])
+
+  // A budget typed on the centre still wins over the default.
+  const [typed] = applyAfeBudgets([centre('DRFD02/02', { budgetOverride: 5000 })], afes)
+  assert.equal(typed.plannedBudget, 5000)
+})
+
 // Builds a DMR-sheet-only report (no WBM/OBM sheet) with the Eng / Prod cost block.
 function dmrSheetReport({ fileName, date, well = 'TEST WELL-1', slbDaily = 0, slbCum = '', ogdclDaily = '', ogdclCum = '', midgardCum = '' }) {
   const rows = [
