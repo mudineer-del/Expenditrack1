@@ -270,6 +270,17 @@ test('DRFD02 waste centres default to fixed and percentage shares of the DRFD02 
   // A budget typed on the centre still wins over the default.
   const [typed] = applyAfeBudgets([centre('DRFD02/02', { budgetOverride: 5000 })], afes)
   assert.equal(typed.plannedBudget, 5000)
+
+  // DRFC02 follows the same pattern, with Pit Restoration at zero.
+  const completionAfes = [{
+    id: 'a2', wellId: 'w1', afeType: 'Original', currency: 'USD', preferredCurrency: 'USD', conversionRate: '', converted: false,
+    lines: [{ id: 'l2', code: '22040AW001E2603-DRFC02', description: 'Waste management', estimate: 19103, contingency: 0 }],
+  }]
+  const completion = applyAfeBudgets(
+    [centre('DRFC02/01'), centre('DRFC02/02'), centre('DRFC02/03')],
+    completionAfes
+  ).map((c) => c.plannedBudget)
+  assert.deepEqual(completion, [0, 955.15, 955.15])
 })
 
 // Builds a DMR-sheet-only report (no WBM/OBM sheet) with the Eng / Prod cost block.

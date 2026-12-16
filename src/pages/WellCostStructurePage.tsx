@@ -77,11 +77,12 @@ const BLANK_DRAWER_STATE: CostCentreDrawerState = { open: false, item: null, dep
 
 /** Display order only: Waste Management sits directly beneath Drilling Fluids on the Structure tab. */
 function placeWasteManagementUnderDrillingFluids<T extends { name: string }>(list: T[]): T[] {
-  const waste = list.find((s) => s.name === "Waste Management")
-  const fluidsIndex = list.findIndex((s) => s.name === "Drilling Fluids")
-  if (!waste || fluidsIndex < 0) return list
+  const isFluids = (s: T) => /^drilling fluids?$/i.test(s.name.trim())
+  const waste = list.find((s) => s.name.trim().toLowerCase() === "waste management")
+  const fluids = list.find(isFluids)
+  if (!waste || !fluids) return list
   const rest = list.filter((s) => s !== waste)
-  rest.splice(rest.findIndex((s) => s.name === "Drilling Fluids") + 1, 0, waste)
+  rest.splice(rest.indexOf(fluids) + 1, 0, waste)
   return rest
 }
 

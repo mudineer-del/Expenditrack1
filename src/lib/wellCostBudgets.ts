@@ -143,6 +143,9 @@ export const DEFAULT_COST_CENTRE_ALLOCATIONS: Record<string, { fixed: number } |
   "DRFD02/01": { fixed: 36000 },
   "DRFD02/02": { percent: 5 },
   "DRFD02/03": { percent: 5 },
+  "DRFC02/01": { fixed: 0 },
+  "DRFC02/02": { percent: 5 },
+  "DRFC02/03": { percent: 5 },
 }
 
 /** The default allocation for a cost centre, or null when none is set for it. */
