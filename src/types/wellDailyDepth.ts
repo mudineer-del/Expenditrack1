@@ -50,6 +50,53 @@ export function holeSizeOnDate(depths: WellDailyDepth[], wellId: string, date: s
   return latestOnOrBefore(depths, wellId, date, (d) => !!d.holeCasingSize)?.holeCasingSize ?? ""
 }
 
+/** The hole drilled below each casing string once it is set, when the report does not give a hole
+ *  size. It is the hole for the next string down, as in HOLE_FOR_CASING: 9-5/8" casing is followed
+ *  by 8-1/2" hole. */
+const HOLE_BELOW_CASING: Record<string, string> = {
+  "30": "26 in",
+  "20": "17-1/2 in",
+  "13.375": "12-1/4 in",
+  "9.625": "8-1/2 in",
+  "7": "6 in",
+}
+
+/** The hole size in force on a date. An explicit hole size from a report or entry counts only if it
+ *  is dated on or after the latest casing registered by then; otherwise the hole below that casing
+ *  applies (e.g. 9-5/8" set, no hole given: 8-1/2"). A hole size from before the casing is stale and
+ *  is not used. "" when neither gives a size. A casing registered on the same day as a report's hole
+ *  size is overridden by that report's hole size. */
+export function holeInForce(depths: WellDailyDepth[], wellId: string, date: string, milestones: CasingMilestone[] = []): string {
+  const explicit = latestOnOrBefore(depths, wellId, date, (d) => !!d.holeCasingSize)
+  const casing = latestCasingOnOrBefore([...milestones, ...casingEventsForWell(depths, wellId)], date)
+  if (explicit && (!casing || explicit.entryDate >= casing.date)) return explicit.holeCasingSize ?? ""
+  return casing ? (HOLE_BELOW_CASING[casing.size] ?? "") : ""
+}
+
+/** Each casing run of a well with the first date it was registered on a saved schedule. */
+export function casingEventsForWell(depths: WellDailyDepth[], wellId: string): CasingMilestone[] {
+  const first = new Map<string, CasingMilestone>()
+  for (const d of depths) {
+    if (d.wellId !== wellId || !d.casingSize) continue
+    for (const r of parseCasingSchedule(d.casingSize)) {
+      const key = `${r.size}@${r.depth}`
+      const prev = first.get(key)
+      if (!prev || d.entryDate < prev.date) first.set(key, { size: r.size, depth: r.depth, date: d.entryDate })
+    }
+  }
+  return [...first.values()]
+}
+
+/** The casing registered most recently on or before a date. On the same date, the deeper shoe counts. */
+export function latestCasingOnOrBefore(runs: CasingMilestone[], date: string): CasingMilestone | null {
+  let best: CasingMilestone | null = null
+  for (const r of runs) {
+    if (r.date > date) continue
+    if (!best || r.date > best.date || (r.date === best.date && r.depth > best.depth)) best = r
+  }
+  return best
+}
+
 export interface CasingRun {
   size: string
   depth: number

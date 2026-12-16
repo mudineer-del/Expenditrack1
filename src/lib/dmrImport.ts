@@ -743,6 +743,28 @@ export function extractHoleSize(rows: unknown[][]): string {
       if (m) found = `${m[1].replace(/\s+/g, "")} in`
     }
   }
+  return found || extractAssemblyBitSize(rows)
+}
+
+/** Bit size from the DRILLING ASSEMBLY block on the daily morning report: the bit is the last line of
+ *  the block and reads on its own, e.g. "17.5in" or "12 1/4in". Only that column is read, so the
+ *  CASING and MUD VOLUME columns beside it are ignored, and lines such as "5 in HWDP" or
+ *  "9.5 in Drill Collar" do not match because they carry more text than the size. */
+function extractAssemblyBitSize(rows: unknown[][]): string {
+  const isHeader = (c: unknown) => /^drilling\s*assembly\s*:?$/i.test(String(c ?? "").trim())
+  const h = rows.findIndex((row) => row.some(isHeader))
+  if (h < 0) return ""
+  const col = rows[h].findIndex(isHeader)
+  const bitLine = /^(\d+(?:\.\d+)?(?:\s*-\s*\d+\/\d+|\s+\d+\/\d+)?)\s*(?:in|inch|inches|"|”|″)\.?$/i
+  let found = ""
+  for (let r = h + 1; r < Math.min(rows.length, h + 30); r++) {
+    const row = rows[r] ?? []
+    if (row.some((c) => /^(casing|mud\s*volume|circulation\s*data)\b/i.test(String(c ?? "").trim()))) break
+    for (const line of String(row[col] ?? "").split(/\r?\n/)) {
+      const m = line.trim().match(bitLine)
+      if (m) found = `${m[1].replace(/\s*-\s*/g, "-").replace(/\s+/g, "-")} in`
+    }
+  }
   return found
 }
 

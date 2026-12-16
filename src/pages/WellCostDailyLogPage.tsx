@@ -41,7 +41,7 @@ import {
   casingSizeOnDate,
   deepestCasing,
   depthOnDate,
-  holeSizeOnDate,
+  holeInForce,
   sectionAtDepth,
   sectionFromMilestones,
   wellCasingRuns,
@@ -102,7 +102,6 @@ export default function WellCostDailyLogPage() {
 
   // Depth and hole size stay in force until a later report changes them. A day with no reading of
   // its own shows the last one before it, in italics.
-  const holeOnDate = (date: string) => holeSizeOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
   const casingOnDate = (date: string) => casingSizeOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
   // Hole and casing follow the depth and the Well Data casing runs (the casing and liner milestones with an
   // actual depth and date). Where those do not cover the day, they fall back to the casing schedule in the
@@ -118,6 +117,9 @@ export default function WellCostDailyLogPage() {
         }),
     [milestonesQuery.data, costCentre]
   )
+  // Hole size: the report's own hole size in force, unless a casing was registered after it, in which
+  // case the hole below that casing applies. The depth-based section is only the last fallback.
+  const holeOn = (date: string) => holeInForce(depthsQuery.data ?? [], costCentre?.wellId ?? "", date, casingMilestones)
   const casingRuns = useMemo(() => wellCasingRuns(depthsQuery.data ?? [], costCentre?.wellId ?? ""), [depthsQuery.data, costCentre])
   const depthOn = (date: string) => depthOnDate(depthsQuery.data ?? [], costCentre?.wellId ?? "", date)
   const sectionOn = (date: string) => {
@@ -386,7 +388,7 @@ export default function WellCostDailyLogPage() {
                   <TableCell className={cn("whitespace-nowrap tabular-nums", !dayReadings.get(entry.entryDate)?.depthMd && "italic text-muted-foreground")}>
                     {fmtDayDepth(depthOn(entry.entryDate))}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">{sectionOn(entry.entryDate).hole || holeOnDate(entry.entryDate) || "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{holeOn(entry.entryDate) || sectionOn(entry.entryDate).hole || "—"}</TableCell>
                   <TableCell className="whitespace-nowrap text-muted-foreground">{sectionOn(entry.entryDate).casing || deepestCasing(casingOnDate(entry.entryDate)) || "—"}</TableCell>
                   <TableCell>
                     <span
@@ -465,7 +467,7 @@ export default function WellCostDailyLogPage() {
           readOnly={drawer.readOnly}
           siteOnDate={(date) => ({
             depth: fmtDayDepth(depthOn(date)),
-            hole: sectionOn(date).hole || holeOnDate(date),
+            hole: holeOn(date) || sectionOn(date).hole,
             casing: sectionOn(date).casing || deepestCasing(casingOnDate(date)),
           })}
           onOpenChange={(v) => !v && setDrawer(BLANK_DRAWER)}

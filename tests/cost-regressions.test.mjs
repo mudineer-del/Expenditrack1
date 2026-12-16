@@ -4,7 +4,7 @@ import * as XLSX from 'xlsx'
 import { budgetStatus, buildCostCentreTotals, rollup, buildMonthlySpendSeries, buildWellPhaseCosts } from '../src/lib/wellCost.ts'
 import { parseDmrFiles, buildDmrImportPlan, extractHoleSize, extractCasingSchedule, extractDepth, extractMorningCasing } from '../src/lib/dmrImport.ts'
 import { normalizeWellName } from '../src/lib/wellNames.ts'
-import { holeSizeOnDate, depthOnDate, sectionAtDepth, parseCasingSchedule, deepestCasing } from '../src/types/wellDailyDepth.ts'
+import { holeSizeOnDate, holeInForce, depthOnDate, sectionAtDepth, parseCasingSchedule, deepestCasing } from '../src/types/wellDailyDepth.ts'
 
 function report(date, { name = 'report.xlsx', daily = 10, cumulative = 100, ogdcl = 20, well = 'Test Well' } = {}) {
   const rows = [
@@ -414,6 +414,25 @@ test('DMR hole size comes from the Activity line before the bit line', () => {
   assert.equal(extractHoleSize([['Activity :', 'RIH on elevator'], ['26 in Bit', '']]), '26 in')
 })
 
+test('DMR hole size falls back to the bottom of the drilling assembly on the morning report', () => {
+  // Layout of the OGDCL morning report: the Activity says only "DRILLING", no bit line exists,
+  // and the bit ("17.5in") is the last line under DRILLING ASSEMBLY.
+  const rows = [
+    ['Activity :', 'DRILLING', '', 'DRILLING ASSEMBLY', 'CASING', 'MUD VOLUME (m³)'],
+    ['', '', '', '111.6 m, 5 in HWDP', '', 'Hole'],
+    ['', '', '', '26.7 m, 8 in Drill Collar', '20 in @594 m', '26.75'],
+    ['', '', '', 'Nozzles x / x 1/32"', '', ''],
+    ['', '', '', '17.5in', '', ''],
+  ]
+  assert.equal(extractHoleSize(rows), '17.5 in')
+  // Mixed-fraction size, and a multi-line cell whose last line is the bit.
+  assert.equal(extractHoleSize([['', '', 'DRILLING ASSEMBLY'], ['', '', '5 in HWDP\n12 1/4in']]), '12-1/4 in')
+  // A casing size under the CASING column is not taken as the bit.
+  assert.equal(extractHoleSize([['', 'DRILLING ASSEMBLY', 'CASING'], ['', '9.5 in Drill Collar', '13 3/8 in CSG @1458 m'], ['', '', '']]), '')
+  // A bit named in the bit line still wins over the assembly block.
+  assert.equal(extractHoleSize([['', 'DRILLING ASSEMBLY'], ['', '17.5in'], ['Bit: 26in', '']]), '26 in')
+})
+
 test('DMR well names match the registry with the operator and "Well" words dropped', () => {
   assert.equal(normalizeWellName('NAHIYOON-1 OGDCL'), normalizeWellName('Nahiyoon-1'))
   assert.equal(normalizeWellName('Well OGDCL NAHIYOON-1'), normalizeWellName('Nahiyoon-1'))
@@ -429,6 +448,28 @@ test('hole size stays in force until a later report changes it', () => {
   assert.equal(holeSizeOnDate(depths, 'w1', '2026-10-06'), '17-1/2 in')
   assert.equal(holeSizeOnDate(depths, 'w1', '2026-10-30'), '17-1/2 in')
   assert.equal(holeSizeOnDate(depths, 'w2', '2026-10-30'), '')
+})
+
+test('after a casing is registered the hole follows it unless the report gives a hole size', () => {
+  const day = (entryDate, extra = {}) => ({ wellId: 'w1', entryDate, depthMd: 1, depthTvd: 1, source: 'import', ...extra })
+  // 9-5/8" casing registered on 10-05, no hole size given afterwards: 8-1/2" hole.
+  const depths = [day('2026-10-01', { holeCasingSize: '12-1/4 in' }), day('2026-10-05', { casingSize: '13.375 in @1458 m; 9.625 in @2100 m' }), day('2026-10-06')]
+  assert.equal(holeInForce(depths, 'w1', '2026-10-04'), '12-1/4 in')
+  assert.equal(holeInForce(depths, 'w1', '2026-10-05'), '8-1/2 in')
+  assert.equal(holeInForce(depths, 'w1', '2026-10-06'), '8-1/2 in')
+  // A hole size given in a later report is used as written.
+  const later = [...depths, day('2026-10-08', { holeCasingSize: '6-1/8 in' })]
+  assert.equal(holeInForce(later, 'w1', '2026-10-08'), '6-1/8 in')
+  assert.equal(holeInForce(later, 'w1', '2026-10-09'), '6-1/8 in')
+  // A hole size on the same day as the casing is the report's own.
+  const sameDay = [day('2026-10-05', { casingSize: '9.625 in @2100 m', holeCasingSize: '8-1/2 in' })]
+  assert.equal(holeInForce(sameDay, 'w1', '2026-10-05'), '8-1/2 in')
+  // A casing from Well Data milestones counts as registered on its actual date.
+  const milestones = [{ size: '9.625', depth: 2100, date: '2026-10-03' }]
+  assert.equal(holeInForce([day('2026-10-01', { holeCasingSize: '12-1/4 in' })], 'w1', '2026-10-03', milestones), '8-1/2 in')
+  assert.equal(holeInForce([day('2026-10-01', { holeCasingSize: '12-1/4 in' })], 'w1', '2026-10-02', milestones), '12-1/4 in')
+  // A casing with no known hole below it gives nothing rather than a stale hole.
+  assert.equal(holeInForce([day('2026-10-01', { holeCasingSize: '12-1/4 in' })], 'w1', '2026-10-03', [{ size: '16', depth: 900, date: '2026-10-02' }]), '')
 })
 
 test('depth stays in force until a later report changes it', () => {
