@@ -133,6 +133,11 @@ const HOLE_FOR_CASING: Record<string, string> = {
   "4.5": "6 in",
 }
 
+/** The hole drilled to a casing shoe of this size, e.g. "17-1/2 in" for 13-3/8". "" when not known. */
+export function holeBelowCasing(size: string): string {
+  return HOLE_FOR_CASING[size] ?? ""
+}
+
 /** Hole and casing in use at a depth, from where each casing string ends. The hole being drilled is
  *  the one for the next shoe at or below the depth; the casing in place is the last shoe above it.
  *  "" where the schedule does not cover the depth (e.g. below the deepest shoe, the hole is unknown). */

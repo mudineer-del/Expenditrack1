@@ -185,6 +185,12 @@ export function actualCurvesByWbs(transactions: WellCostTransaction[], centreWbs
   return curves.sort((a, b) => a.code.localeCompare(b.code))
 }
 
+/** The chart date a casing run is drawn on: the first date in `chartDates` on or after the day it was
+ *  run. null when it falls after the last chart date. `chartDates` must be sorted ascending. */
+export function casingCurveDate(chartDates: string[], casingDate: string): string | null {
+  return chartDates.find((d) => d >= casingDate) ?? null
+}
+
 /** A WBS curve's running total on a date: undefined before its first entry and after its last, so a
  *  line stops at the last actual rather than running on flat. */
 export function wbsCurveValueAt(curve: WbsCurve, date: string): number | undefined {
@@ -195,4 +201,75 @@ export function wbsCurveValueAt(curve: WbsCurve, date: string): number | undefin
     value = e.cumulative
   }
   return value
+}
+
+/** One forecast day's uncertainty range, as cumulative spend. */
+export interface ForecastBand {
+  date: string
+  low: number
+  high: number
+}
+
+/** Uncertainty band around the burn-rate forecast. Daily spend is treated as independent from day to day,
+ *  so the spread after i days grows with the square root of i: one standard deviation of the daily spend over
+ *  the window, times sqrt(i). Index 0 is the last actual day, where the band is closed. The low end never
+ *  drops below spend to date. */
+export function forecastBand(daily: DailySpend[], rate: number, remainingDays: number, windowDays = 7): ForecastBand[] {
+  if (!daily.length) return []
+  const latest = daily[daily.length - 1].date
+  const start = addDays(latest, -(windowDays - 1))
+  const byDate = new Map(daily.map((d) => [d.date, d.amount]))
+  let squares = 0
+  for (let k = 0; k < windowDays; k++) {
+    squares += ((byDate.get(addDays(start, k)) ?? 0) - rate) ** 2
+  }
+  const sigma = Math.sqrt(squares / windowDays)
+  const total = totalActual(daily)
+  const days = Math.min(Math.max(0, Math.floor(remainingDays) || 0), MAX_FORECAST_DAYS)
+  const out: ForecastBand[] = [{ date: latest, low: total, high: total }]
+  for (let i = 1; i <= days; i++) {
+    const centre = total + rate * i
+    const spread = sigma * Math.sqrt(i)
+    out.push({ date: addDays(latest, i), low: round2(Math.max(total, centre - spread)), high: round2(centre + spread) })
+  }
+  return out
+}
+
+/** Spend per metre drilled, or null when no depth is known yet. */
+export function costPerMetre(actualCost: number, depthMetres: number): number | null {
+  return depthMetres > 0 ? round2(actualCost / depthMetres) : null
+}
+
+export interface CasingSection {
+  from: number
+  to: number
+  size: string
+  /** Hole drilled to this shoe, e.g. "17-1/2 in" above a 13-3/8" shoe. "" when not known. */
+  hole: string
+}
+
+/** The open hole between casing shoes, shallowest first. Each section runs from the shoe above (or surface)
+ *  down to its own shoe, and is drilled with the hole that the shoe's casing needs. `holeBelow` maps a
+ *  casing size to that hole. */
+export function casingSections(shoes: { size: string; depth: number }[], holeBelow: (size: string) => string): CasingSection[] {
+  const sorted = [...shoes].sort((a, b) => a.depth - b.depth)
+  const out: CasingSection[] = []
+  let from = 0
+  for (const s of sorted) {
+    if (s.depth > from) out.push({ from, to: s.depth, size: s.size, hole: holeBelow(s.size) })
+    from = Math.max(from, s.depth)
+  }
+  return out
+}
+
+/** CSV text for rows of cells. Cells with commas, quotes or line breaks are quoted, and text starting with
+ *  = + - or @ is prefixed with an apostrophe so spreadsheets do not read it as a formula. */
+export function toCsv(rows: (string | number | null | undefined)[][]): string {
+  const cell = (v: string | number | null | undefined) => {
+    if (v === null || v === undefined) return ""
+    let s = String(v)
+    if (/^[=+\-@]/.test(s)) s = `'${s}`
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  return rows.map((r) => r.map(cell).join(",")).join("\r\n")
 }

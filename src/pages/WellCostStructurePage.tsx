@@ -1,5 +1,5 @@
 import { Copy, Download, Drill, Eye, FileText, History, Pencil, Plus, Search, Trash2, Upload, LayoutList } from "lucide-react"
-import { Fragment, useEffect, useMemo, useState } from "react"
+import { Fragment, Suspense, lazy, useEffect, useMemo, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 import {
@@ -21,7 +21,8 @@ import { HoverPreview } from "@/components/shared/HoverPreview"
 import { CostCentrePreview } from "@/components/wells/WellHoverPreviews"
 import { CopyWellCostDialog } from "@/components/wells/CopyWellCostDialog"
 import { CostSummaryCards, MiniBudgetBar, UtilizationBar } from "@/components/wells/CostSummary"
-import { WellCostProjection } from "@/components/wells/WellCostProjection"
+// Loaded on demand: recharts is large and only this panel needs it.
+const WellCostProjection = lazy(() => import("@/components/wells/WellCostProjection").then((m) => ({ default: m.WellCostProjection })))
 import { exportCostCentreCsv } from "@/lib/costCentreExport"
 import { DmrImportDialog } from "@/components/wells/DmrImportDialog"
 import { NameDialog } from "@/components/wells/NameDialog"
@@ -529,15 +530,17 @@ export default function WellCostStructurePage() {
 
           {/* Forecasts are for Editors and Admins only; Viewers see the figures but not the projection. */}
           {canLogEntry && (
-            <WellCostProjection
-              transactions={transactions}
-              costCentreIds={wellCostCentreIds}
-              milestones={milestones.filter((m) => m.wellId === selectedWell.id)}
-              depths={(depthsQuery.data ?? []).filter((d) => d.wellId === selectedWell.id)}
-              budget={wellRollup.budget}
-              wbsCentres={wbsCentres}
-              wbsBudgets={wbsBudgets}
-            />
+            <Suspense fallback={<div className="h-96 animate-pulse rounded-2xl border bg-card md:rounded-lg" />}>
+              <WellCostProjection
+                transactions={transactions}
+                costCentreIds={wellCostCentreIds}
+                milestones={milestones.filter((m) => m.wellId === selectedWell.id)}
+                depths={(depthsQuery.data ?? []).filter((d) => d.wellId === selectedWell.id)}
+                budget={wellRollup.budget}
+                wbsCentres={wbsCentres}
+                wbsBudgets={wbsBudgets}
+              />
+            </Suspense>
           )}
 
           {tabs.length ? (

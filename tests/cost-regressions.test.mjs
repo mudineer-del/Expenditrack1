@@ -5,6 +5,21 @@ import { budgetStatus, buildCostCentreTotals, rollup, buildMonthlySpendSeries, b
 import { parseDmrFiles, buildDmrImportPlan, extractHoleSize, extractCasingSchedule, extractDepth, extractMorningCasing } from '../src/lib/dmrImport.ts'
 import { normalizeWellName } from '../src/lib/wellNames.ts'
 import { holeSizeOnDate, holeInForce, depthOnDate, sectionAtDepth, parseCasingSchedule, deepestCasing } from '../src/types/wellDailyDepth.ts'
+import { casingCurveDate } from '../src/lib/projection.ts'
+
+test('a casing is drawn on the first chart date on or after the day it was run', () => {
+  const dates = ['2026-06-01', '2026-06-05', '2026-06-06', '2026-06-30']
+  // Exact match on a chart date.
+  assert.equal(casingCurveDate(dates, '2026-06-05'), '2026-06-05')
+  // A day with no spend snaps forward to the next chart date.
+  assert.equal(casingCurveDate(dates, '2026-06-02'), '2026-06-05')
+  // Before the first chart date, the first date is used.
+  assert.equal(casingCurveDate(dates, '2026-05-01'), '2026-06-01')
+  // After the last chart date, the casing is left off the chart.
+  assert.equal(casingCurveDate(dates, '2026-07-01'), null)
+  // No chart dates at all.
+  assert.equal(casingCurveDate([], '2026-06-05'), null)
+})
 
 function report(date, { name = 'report.xlsx', daily = 10, cumulative = 100, ogdcl = 20, well = 'Test Well' } = {}) {
   const rows = [
@@ -627,4 +642,46 @@ test('Well Data casing labels give the casing size, and a day shows the casing a
   assert.deepEqual(sectionFromMilestones(runs, 2676, '2026-10-15'), { hole: '8-1/2 in', casing: '7 in' })
   // Before the 20" casing was set, the 13-3/8" shoe is in place and the hole below it is 17-1/2".
   assert.deepEqual(sectionFromMilestones(runs, 500, '2026-06-25'), { hole: '17-1/2 in', casing: '' })
+})
+
+test('forecast band: closed on the last actual day, widens with the square root of days, never below spend to date', async () => {
+  const { forecastBand, costPerMetre, casingSections, toCsv } = await import('../src/lib/projection.ts')
+  // Steady spend: no spread, so the band collapses onto the forecast line.
+  const steady = [0, 1, 2, 3, 4, 5, 6].map((i) => ({ date: `2026-06-0${i + 1}`, amount: 10 }))
+  const flat = forecastBand(steady, 10, 3)
+  assert.deepEqual(flat.map((b) => b.high), [70, 80, 90, 100])
+  assert.deepEqual(flat.map((b) => b.low), [70, 80, 90, 100])
+  // One spike day of 70 in a 7-day window: mean 10, sigma sqrt(4200/7) = 24.49.
+  const spiky = [0, 0, 0, 0, 0, 0, 70].map((amount, i) => ({ date: `2026-06-0${i + 1}`, amount }))
+  const band = forecastBand(spiky, 10, 4)
+  const total = 70
+  assert.equal(band[0].low, total)
+  assert.equal(band[0].high, total)
+  // At 4 days the spread is 2 x 24.49 = 48.99: the high end is centre + spread, the low end clamps to spend to date.
+  assert.ok(Math.abs(band[4].high - (total + 40 + 48.99)) < 0.05)
+  assert.equal(band[4].low, total)
+  assert.deepEqual(forecastBand([], 10, 5), [])
+})
+
+test('cost per metre is spend over the deepest depth, and null when no depth is known', async () => {
+  const { costPerMetre } = await import('../src/lib/projection.ts')
+  assert.equal(costPerMetre(100000, 2000), 50)
+  assert.equal(costPerMetre(100000, 0), null)
+})
+
+test('casing sections run from the shoe above to each shoe, drilled with that shoe\'s hole', async () => {
+  const { casingSections } = await import('../src/lib/projection.ts')
+  const hole = { '20': '26 in', '13.375': '17-1/2 in', '9.625': '12-1/4 in' }
+  const sections = casingSections([{ size: '9.625', depth: 2052 }, { size: '20', depth: 90 }, { size: '13.375', depth: 732 }], (s) => hole[s] ?? '')
+  assert.deepEqual(sections, [
+    { from: 0, to: 90, size: '20', hole: '26 in' },
+    { from: 90, to: 732, size: '13.375', hole: '17-1/2 in' },
+    { from: 732, to: 2052, size: '9.625', hole: '12-1/4 in' },
+  ])
+})
+
+test('CSV quotes cells with commas and quotes, and neutralises formula-like text', async () => {
+  const { toCsv } = await import('../src/lib/projection.ts')
+  assert.equal(toCsv([['Date', 'Note'], ['2026-06-01', 'Spud, "first"'], ['2026-06-02', '=SUM(A1)'], ['2026-06-03', null]]),
+    'Date,Note\r\n2026-06-01,"Spud, ""first"""\r\n2026-06-02,\'=SUM(A1)\r\n2026-06-03,')
 })
