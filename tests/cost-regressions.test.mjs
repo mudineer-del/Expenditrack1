@@ -685,3 +685,19 @@ test('CSV quotes cells with commas and quotes, and neutralises formula-like text
   assert.equal(toCsv([['Date', 'Note'], ['2026-06-01', 'Spud, "first"'], ['2026-06-02', '=SUM(A1)'], ['2026-06-03', null]]),
     'Date,Note\r\n2026-06-01,"Spud, ""first"""\r\n2026-06-02,\'=SUM(A1)\r\n2026-06-03,')
 })
+
+test('a hole size larger than the casing above it is not used: below 9-5/8" the hole is 8-1/2"', async () => {
+  const { holeInForce, holeInches } = await import('../src/types/wellDailyDepth.ts')
+  assert.equal(holeInches('17-1/2 in'), 17.5)
+  assert.equal(holeInches('8-1/2"'), 8.5)
+  const casing = [{ size: '9.625', depth: 2052, date: '2026-09-18' }]
+  // Report dated after the 9-5/8" shoe says 17-1/2": impossible below the shoe, so the casing rule applies.
+  const bad = [{ wellId: 'w', entryDate: '2026-10-02', depthMd: 2489, holeCasingSize: '17-1/2 in', casingSize: '' }]
+  assert.equal(holeInForce(bad, 'w', '2026-10-02', casing), '8-1/2 in')
+  // A plausible 8-1/2" hole from the report is kept.
+  const good = [{ wellId: 'w', entryDate: '2026-10-02', depthMd: 2489, holeCasingSize: '8-1/2 in', casingSize: '' }]
+  assert.equal(holeInForce(good, 'w', '2026-10-02', casing), '8-1/2 in')
+  // Below the 13-3/8" shoe a 12-1/4" hole is fine (smaller than 13-3/8").
+  const mid = [{ wellId: 'w', entryDate: '2026-09-16', depthMd: 2052, holeCasingSize: '12-1/4 in', casingSize: '' }]
+  assert.equal(holeInForce(mid, 'w', '2026-09-16', [{ size: '13.375', depth: 732, date: '2026-06-30' }]), '12-1/4 in')
+})

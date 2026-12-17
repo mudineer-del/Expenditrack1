@@ -69,8 +69,26 @@ const HOLE_BELOW_CASING: Record<string, string> = {
 export function holeInForce(depths: WellDailyDepth[], wellId: string, date: string, milestones: CasingMilestone[] = []): string {
   const explicit = latestOnOrBefore(depths, wellId, date, (d) => !!d.holeCasingSize)
   const casing = latestCasingOnOrBefore([...milestones, ...casingEventsForWell(depths, wellId)], date)
-  if (explicit && (!casing || explicit.entryDate >= casing.date)) return explicit.holeCasingSize ?? ""
+  if (explicit && (!casing || explicit.entryDate >= casing.date) && holeFitsBelow(explicit.holeCasingSize ?? "", casing)) {
+    return explicit.holeCasingSize ?? ""
+  }
   return casing ? (HOLE_BELOW_CASING[casing.size] ?? "") : ""
+}
+
+/** Hole size in inches from text such as `17-1/2 in` or `8-1/2"`. NaN when it cannot be read. */
+export function holeInches(text: string): number {
+  const m = text.match(/(\d+(?:\.\d+)?)(?:\s*-\s*(\d+)\/(\d+))?/)
+  if (!m) return NaN
+  return Number(m[1]) + (m[2] && m[3] ? Number(m[2]) / Number(m[3]) : 0)
+}
+
+/** A hole drilled below a casing shoe is smaller than that casing's outside diameter, because the next
+ *  string has to pass through it. A hole at or above the casing size cannot be right, so an explicit hole
+ *  size like that is not used (e.g. a 17-1/2" hole below a 9-5/8" shoe). Unreadable sizes are kept. */
+export function holeFitsBelow(hole: string, casing: CasingMilestone | null): boolean {
+  if (!casing) return true
+  const inches = holeInches(hole)
+  return Number.isNaN(inches) || inches < Number(casing.size)
 }
 
 /** Each casing run of a well with the first date it was registered on a saved schedule. */
