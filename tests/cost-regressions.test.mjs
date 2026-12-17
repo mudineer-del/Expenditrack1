@@ -701,3 +701,28 @@ test('a hole size larger than the casing above it is not used: below 9-5/8" the 
   const mid = [{ wellId: 'w', entryDate: '2026-09-16', depthMd: 2052, holeCasingSize: '12-1/4 in', casingSize: '' }]
   assert.equal(holeInForce(mid, 'w', '2026-09-16', [{ size: '13.375', depth: 732, date: '2026-06-30' }]), '12-1/4 in')
 })
+
+test('the hole below a casing follows the deepest shoe above the depth, not the latest casing registered', async () => {
+  const { holeInForce, holeAsFraction } = await import('../src/types/wellDailyDepth.ts')
+  assert.equal(holeAsFraction('8.5 in'), '8-1/2 in')
+  assert.equal(holeAsFraction('12-1/4 in'), '12-1/4 in')
+  // 9-5/8" set at 2052 m on 18 Sep. A 20" run is registered later on 20 Oct, but it is set at 90 m, far above the bit.
+  const casings = [
+    { size: '9.625', depth: 2052, date: '2026-09-18' },
+    { size: '20', depth: 90, date: '2026-10-20' },
+  ]
+  const day = [{ wellId: 'w', entryDate: '2026-10-14', depthMd: 2676, holeCasingSize: '17-1/2 in', casingSize: '' }]
+  assert.equal(holeInForce(day, 'w', '2026-10-14', casings), '8-1/2 in')
+})
+
+test('a bit line with its type after the size is read', async () => {
+  const { extractHoleSize } = await import('../src/lib/dmrImport.ts')
+  const rows = [
+    ['DRILLING ASSEMBLY', '', 'CASING'],
+    ['2228.8 m, 5 in Drill Pipe', '', '20 in csg @90 m'],
+    ['28.3 m, 6.25 in Drill Collar', '', ''],
+    ['8.5in RR PDC (616)', '', ''],
+  ]
+  // Written as the report gives it, like the existing decimal bit sizes.
+  assert.equal(extractHoleSize(rows), '8.5 in')
+})

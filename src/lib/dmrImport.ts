@@ -762,12 +762,14 @@ function extractAssemblyBitSize(rows: unknown[][]): string {
   if (h < 0) return ""
   const col = rows[h].findIndex(isHeader)
   const bitLine = /^(\d+(?:\.\d+)?(?:\s*-\s*\d+\/\d+|\s+\d+\/\d+)?)\s*(?:in|inch|inches|"|”|″)\.?$/i
+  // A bit with its type after the size, e.g. "8.5in RR PDC (616)". Drill collars and pipe do not match.
+  const bitWithType = /^(\d+(?:\.\d+)?(?:\s*-\s*\d+\/\d+|\s+\d+\/\d+)?)\s*(?:in|inch|inches|"|”|″)\s+.*\b(?:pdc|bit|rr|tri-?cone|roller|core|mill|bi-?center)\b/i
   let found = ""
   for (let r = h + 1; r < Math.min(rows.length, h + 30); r++) {
     const row = rows[r] ?? []
     if (row.some((c) => /^(casing|mud\s*volume|circulation\s*data)\b/i.test(String(c ?? "").trim()))) break
     for (const line of String(row[col] ?? "").split(/\r?\n/)) {
-      const m = line.trim().match(bitLine)
+      const m = line.trim().match(bitLine) ?? line.trim().match(bitWithType)
       if (m) found = `${m[1].replace(/\s*-\s*/g, "-").replace(/\s+/g, "-")} in`
     }
   }

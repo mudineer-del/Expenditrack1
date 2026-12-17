@@ -68,11 +68,40 @@ const HOLE_BELOW_CASING: Record<string, string> = {
  *  size is overridden by that report's hole size. */
 export function holeInForce(depths: WellDailyDepth[], wellId: string, date: string, milestones: CasingMilestone[] = []): string {
   const explicit = latestOnOrBefore(depths, wellId, date, (d) => !!d.holeCasingSize)
-  const casing = latestCasingOnOrBefore([...milestones, ...casingEventsForWell(depths, wellId)], date)
+  const row = depthOnDate(depths, wellId, date)
+  const depth = row && row.depthMd !== "" ? Number(row.depthMd) : NaN
+  const casing = casingInForce([...milestones, ...casingEventsForWell(depths, wellId)], date, depth)
   if (explicit && (!casing || explicit.entryDate >= casing.date) && holeFitsBelow(explicit.holeCasingSize ?? "", casing)) {
-    return explicit.holeCasingSize ?? ""
+    return holeAsFraction(explicit.holeCasingSize ?? "")
   }
   return casing ? (HOLE_BELOW_CASING[casing.size] ?? "") : ""
+}
+
+/** The casing the bit is below on a date: the deepest run set on or before that date whose shoe is at or
+ *  above the depth drilled. A run registered later but set shallower does not count. Without a depth, the
+ *  run most recently registered applies. */
+export function casingInForce(runs: CasingMilestone[], date: string, depth: number): CasingMilestone | null {
+  if (Number.isFinite(depth)) {
+    let best: CasingMilestone | null = null
+    for (const r of runs) {
+      if (r.date <= date && r.depth <= depth && (!best || r.depth > best.depth)) best = r
+    }
+    if (best) return best
+  }
+  return latestCasingOnOrBefore(runs, date)
+}
+
+/** A hole size shown in the field's fraction form: "8.5 in" -> "8-1/2 in". Sizes already in fraction form, and
+ *  anything that cannot be read, are returned as they are. */
+export function holeAsFraction(text: string): string {
+  const m = text.trim().match(/^(\d+)\.(\d+)\s*(in|")?$/i)
+  if (!m) return text
+  const n = Number(`${m[1]}.${m[2]}`)
+  const whole = Math.floor(n)
+  const eighths = Math.round((n - whole) * 8)
+  if (eighths === 0) return `${whole} in`
+  const g = [8, 4, 2, 1].find((d) => eighths % d === 0) ?? 1
+  return `${whole}-${eighths / g}/${8 / g} in`
 }
 
 /** Hole size in inches from text such as `17-1/2 in` or `8-1/2"`. NaN when it cannot be read. */
