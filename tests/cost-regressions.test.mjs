@@ -556,6 +556,18 @@ test('DMR well names match the registry when the field letter is left out', () =
   assert.notEqual(normalizeWellName('Sujawal South X-1'), normalizeWellName('Sujawal South X-2'))
 })
 
+test('DMR well names match the registry across spacing, case, hole-type words and brackets', () => {
+  const pasakhi15 = normalizeWellName('PASAKHI15')
+  for (const variant of ['Pasakhi-15', 'PASAKHI-15', 'PASAKHI 15', 'pasakhi_15', 'Pasakhi -15 (Slant)', 'Pasakhi-15 Slant', 'PASAKHI-015', 'PASAKHI-15 OGDCL']) {
+    assert.equal(normalizeWellName(variant), pasakhi15, variant)
+  }
+  assert.equal(normalizeWellName('Pasakhi-11 W/O'), normalizeWellName('PASAKHI-11 WO'))
+  assert.equal(normalizeWellName('Pasakhi-11 (W/O)'), normalizeWellName('Pasakhi 11'))
+  assert.notEqual(normalizeWellName('Pasakhi-15'), normalizeWellName('Pasakhi-16'))
+  assert.notEqual(normalizeWellName('Pasakhi-1'), normalizeWellName('Pasakhi-11'))
+  assert.notEqual(normalizeWellName('Pasakhi Deep-6'), normalizeWellName('Pasakhi-6'))
+})
+
 test('daily morning report: casing table, mixed sizes and TOTAL DEPTH', () => {
   const rows = [
     ['', '', '', '', 'SIZE (INCH)', '', 'SHOE AT (M)', '', 'PUMP # 1'],

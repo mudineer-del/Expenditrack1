@@ -69,11 +69,14 @@ export default function UsersPage() {
   const pendingProfiles = profiles.filter((p) => p.status === "pending")
   const otherProfiles = profiles.filter((p) => p.status !== "pending")
 
-  function handleStatusChange(p: AppUser, status: ProfileStatus) {
+  function handleStatusChange(p: AppUser, status: ProfileStatus, doneVerb?: string) {
     updateStatus.mutate(
       { id: p.id, status },
       {
-        onSuccess: () => toast.success(status === "disabled" ? `${p.name} disabled.` : `${p.name} re-enabled.`),
+        onSuccess: () =>
+          toast.success(
+            doneVerb ? `${p.name} ${doneVerb}.` : status === "disabled" ? `${p.name} disabled.` : `${p.name} re-enabled.`
+          ),
         onError: (e) => toast.error(errorMessage(e, "Could not update account status.")),
       }
     )
@@ -187,9 +190,21 @@ export default function UsersPage() {
                     </button>
                   </div>
                   {accessPanel?.id !== p.id && (
-                    <Button size="sm" onClick={() => setAccessPanel({ id: p.id, mode: "approve" })}>
-                      Review &amp; Approve
-                    </Button>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-destructive hover:text-destructive"
+                        disabled={updateStatus.isPending}
+                        title={`Disapprove ${p.name}'s sign-up. The account is disabled and can be re-enabled later.`}
+                        onClick={() => handleStatusChange(p, "disabled", "disapproved")}
+                      >
+                        Disapprove
+                      </Button>
+                      <Button size="sm" onClick={() => setAccessPanel({ id: p.id, mode: "approve" })}>
+                        Review &amp; Approve
+                      </Button>
+                    </div>
                   )}
                 </div>
                 {accessPanel?.id === p.id && (
