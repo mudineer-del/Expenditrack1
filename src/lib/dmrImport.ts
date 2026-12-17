@@ -784,7 +784,8 @@ export function extractCasingSchedule(rows: unknown[][]): string {
     for (const cell of row.slice(0, 4)) {
       const text = String(cell ?? "").trim()
       if (!text || text.length > 80) continue
-      const m = text.match(/(\d+(?:\.\d+)?)\s*(?:in|"|”|″)\s*csg\b[^@]*@\s*(\d+(?:\.\d+)?)/i)
+      // A casing ("csg" or "casing") or a liner, e.g. "20 in csg @300 m (300 TVD)" or "7 in liner @2690 m (2690 TVD)".
+      const m = text.match(/(\d+(?:\.\d+)?)\s*(?:in|"|”|″)\s*(?:csg|casing|liner)\b[^@]*@\s*(\d+(?:\.\d+)?)/i)
       if (!m) continue
       const run = `${m[1]} in @${m[2]} m`
       if (!runs.includes(run)) runs.push(run)

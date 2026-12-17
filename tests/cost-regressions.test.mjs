@@ -726,3 +726,15 @@ test('a bit line with its type after the size is read', async () => {
   // Written as the report gives it, like the existing decimal bit sizes.
   assert.equal(extractHoleSize(rows), '8.5 in')
 })
+
+test('the CASING block reads a liner as well as casing, e.g. "7 in liner @2690 m (2690 TVD)"', async () => {
+  const { extractCasingSchedule } = await import('../src/lib/dmrImport.ts')
+  const rows = [
+    ['DRILLING ASSEMBLY', '', 'CASING'],
+    ['2304.5 m, 5 in Drill Pipe', '', '20 in csg @300 m (300 TVD)'],
+    ['', '', '13.375 in csg @1504 m (1504 TVD)'],
+    ['', '', '9.625 in csg @2413 m (2413 TVD)'],
+    ['', '', '7 in liner @2690 m (2690 TVD)'],
+  ]
+  assert.equal(extractCasingSchedule(rows), '20 in @300 m; 13.375 in @1504 m; 9.625 in @2413 m; 7 in @2690 m')
+})
