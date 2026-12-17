@@ -363,6 +363,31 @@ test('DMR: OGDCL day to day is the change in cumulative; a report that goes back
   assert.deepEqual(result.errors.map((e) => e.fileName), ['c.xlsx'])
 })
 
+test('DMR: WBM cost block with SLB and OGDCL chemical lines and a combined "Slb + Ogdcl Chem" roll-up reads each contractor separately', async () => {
+  const { parseDmrFiles } = await import('../src/lib/dmrImport.ts')
+  const rows = [
+    ['Well Name :', 'KUNNAR DEEP-12'],
+    [],
+    ['', '', '', '', '', '', ''],
+    ['M-I Engineer', 'Phone', 'email', 'Whse Phone', 'Rig Phone', 'Daily cost', 'Cumulative Cost'],
+    ['Zahid Hayat', '', '', '', '', '', ''],
+    ['', '', '', '', 'Slb Chemical', 73691.77, 76469.6],
+    ['', '', '', '', 'OGDCL Chemical', 12174.6, 20235.4],
+    ['', '', '', '', 'Slb + Ogdcl Chem', 85866.37, 96705],
+  ]
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'WBM')
+  const file = new File([XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' })], 'DMR#6_Well KUNNAR DEEP-12 2026-12-17.xlsx')
+  const result = await parseDmrFiles([file])
+  assert.deepEqual(result.errors, [])
+  const slb = result.rows.find((r) => r.contractor === 'MUD_CONTRACTOR')
+  const ogdcl = result.rows.find((r) => r.contractor === 'OGDCL')
+  assert.equal(slb.amount, 73691.77)
+  assert.equal(slb.cumulative, 76469.6)
+  assert.equal(ogdcl.amount, 12174.6)
+  assert.equal(ogdcl.cumulative, 20235.4)
+})
+
 test('S-curve by WBS: running actual per code, only codes with actual, line stops at last actual', async () => {
   const { actualCurvesByWbs, wbsCurveValueAt } = await import('../src/lib/projection.ts')
   const tx = [

@@ -329,12 +329,17 @@ function extractThreeWayCost(rows: unknown[][]): { rows: ExtractedRow[]; gaps: E
       .trim()
     if (rawLabel.length < 3) continue
     if (/cumm?ulative/i.test(rawLabel)) continue
+    // "Slb + Ogdcl Chem" is a roll-up of the two lines above it (seen on DMR-06 Kunnar Deep-12).
+    // It names both contractors, so classifying it by its "ogdc" text would overwrite OGDCL's own
+    // figure with the combined total. Skip it.
+    if (/\bslb\b/i.test(rawLabel) && /ogdc/i.test(rawLabel)) continue
     const owner = classifyCostOwner(rawLabel)
     if (owner === "TOTAL") continue
-    // "SLB COST" is the Schlumberger total line (seen on DMR-17). The engineer row above already
-    // carries SLB's daily and cumulative, so adding this line counts the day twice and pushes the
-    // cumulative past the next report's, which then gets rejected.
-    if (/\bslb\b/i.test(rawLabel) && owner !== "OGDCL" && owner !== "SECOND") continue
+    // "SLB COST" is the Schlumberger total line (seen on DMR-17). When the engineer row already
+    // carries SLB's daily figure, this line repeats it, so adding it counts the day twice and pushes
+    // the cumulative past the next report's, which then gets rejected. When the engineer row is blank
+    // (DMR-06 carries SLB on its "Slb Chemical" line instead), this line is the only SLB figure.
+    if (/\bslb\b/i.test(rawLabel) && owner !== "OGDCL" && owner !== "SECOND" && mudDailyCell) continue
     const contractor: DmrContractor = owner === "OGDCL" ? "OGDCL" : owner === "SECOND" ? "SECOND_CONTRACTOR" : "MUD_CONTRACTOR"
     const amountCell = String(row[dailyCol] ?? "").trim()
     const cumCell = String(row[cumCol] ?? "").trim()
@@ -358,7 +363,8 @@ function extractThreeWayCost(rows: unknown[][]): { rows: ExtractedRow[]; gaps: E
   }
 
   let mudTotal = mudAmount
-  let mudTotalCumulative = mudCumulative
+  // With the engineer row blank, the SLB line's own cumulative is the whole SLB cumulative, so the base is 0.
+  let mudTotalCumulative: number | null = mudCumulative ?? (mudDailyCell === "" && mudCumCell === "" ? 0 : null)
   for (const x of mudExtras) {
     mudTotal += x.amount
     mudTotalCumulative = mudTotalCumulative !== null && x.cumulative !== null ? mudTotalCumulative + x.cumulative : null
