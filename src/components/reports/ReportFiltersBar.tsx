@@ -9,7 +9,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { BLANK_REPORT_FILTERS, GROUP_BY_OPTIONS, reportGroupLabel, type ReportFilters, type ReportMode } from "@/lib/reports"
+import { ALL_CONTRACTS, BLANK_REPORT_FILTERS, GROUP_BY_OPTIONS, reportGroupLabel, type ReportFilters, type ReportMode } from "@/lib/reports"
 import type { ReferenceLists } from "@/lib/referenceLists"
 
 function FilterSelect({
@@ -85,6 +85,7 @@ export function ReportFiltersBar({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="__none__">— Select a contract —</SelectItem>
+                <SelectItem value={ALL_CONTRACTS}>All contracts</SelectItem>
                 {contractNumbers.map((c) => (
                   <SelectItem key={c} value={c}>
                     {contractLabels[c] ?? c}

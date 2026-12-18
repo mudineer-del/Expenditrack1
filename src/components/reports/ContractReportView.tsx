@@ -6,7 +6,7 @@ import { KpiTile } from "@/components/dashboard/KpiTile"
 import { StatusBadge } from "@/components/shared/StatusBadge"
 import { fmtMoney, vendorColor } from "@/lib/dashboard"
 import { getContractorLogo, useContractorLogosQuery } from "@/lib/contractorLogos"
-import { aggregate, chartMeasureLabel, reportRows, turnaroundDays, type ReportFilters } from "@/lib/reports"
+import { ALL_CONTRACTS, aggregate, chartMeasureLabel, groupRows, reportRows, shortContract, turnaroundDays, type ReportFilters } from "@/lib/reports"
 import { cn } from "@/lib/utils"
 import { ChartCard } from "@/components/dashboard/ChartCard"
 import { ChartDataQuickMenu } from "@/components/dashboard/ChartDataQuickMenu"
@@ -65,23 +65,34 @@ export function ContractReportView({
     )
   }
 
+  const isAll = filters.contract === ALL_CONTRACTS
+  const contractName = isAll ? "All contracts" : filters.contract
   const rows = reportRows(invoices, filters)
   const a = aggregate(rows)
-  const c = contracts.find((x) => x.contractNo.trim().toLowerCase() === filters.contract.trim().toLowerCase())
+  const c = isAll ? undefined : contracts.find((x) => x.contractNo.trim().toLowerCase() === filters.contract.trim().toLowerCase())
   const cost = Number(c?.value) || 0
   const util = cost > 0 ? Math.min(100, (a.incl / cost) * 100) : null
   const utilColor = util === null ? "var(--muted-foreground)" : util >= 90 ? "var(--status-returned)" : util >= 70 ? "var(--status-under)" : "var(--status-cleared)"
   const vendors = Array.from(new Set(rows.map((r) => r.vendor).filter(Boolean)))
+  // Across all contracts: one line per contract. Contract value is only shown without a well filter, since a
+  // contract's value covers all its wells.
+  const byContract = isAll ? groupRows(rows, "contract").sort((x, y) => y.incl - x.incl) : []
+  const contractValue = (no: string) => {
+    const cc = contracts.find((x) => x.contractNo.trim().toLowerCase() === no.trim().toLowerCase())
+    return Number(cc?.value) || 0
+  }
+  const contractorsAcross = Array.from(new Set(rows.map((r) => r.vendor).filter(Boolean)))
 
   return (
     <div className="grid gap-4">
       <div className="rounded-lg border bg-card p-4">
         <div className="text-xs font-medium text-muted-foreground">Contract</div>
-        <div className="text-lg font-semibold" title={filters.contract}>
-          {filters.contract}
+        <div className="text-lg font-semibold" title={contractName}>
+          {contractName}
+          {filters.well ? <span className="font-normal text-muted-foreground"> · {filters.well}</span> : null}
         </div>
         <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
-          <span>{vendors.join(", ") || "—"}</span>
+          <span>{isAll ? `${byContract.length} contract${byContract.length === 1 ? "" : "s"} · ${contractorsAcross.length} contractor${contractorsAcross.length === 1 ? "" : "s"}` : vendors.join(", ") || "—"}</span>
           {c?.status && <StatusBadge status={c.status} />}
         </div>
         <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -91,7 +102,7 @@ export function ContractReportView({
             label="Invoices"
             value={a.count}
             sub={`${a.cleared} cleared`}
-            onClick={() => onDrill(rows, `Invoices — ${filters.contract}`)}
+            onClick={() => onDrill(rows, `Invoices — ${contractName}`)}
           />
           <KpiTile
             icon={<Coins />}
@@ -99,7 +110,7 @@ export function ContractReportView({
             label="Value (incl. tax)"
             value={fmtMoney(a.incl)}
             sub={`excl: ${fmtMoney(a.exclTax)}`}
-            onClick={() => onDrill(rows, `Invoices — ${filters.contract}`)}
+            onClick={() => onDrill(rows, `Invoices — ${contractName}`)}
           />
           <KpiTile
             icon={<FileCheck2 />}
@@ -108,7 +119,7 @@ export function ContractReportView({
             value={fmtMoney(a.paid)}
             valueClassName="text-status-cleared"
             sub={`${a.count ? ((a.paid / a.incl) * 100 || 0).toFixed(0) : 0}% of value`}
-            onClick={() => onDrill(rows.filter((r) => (Number(r.amountPaid) || 0) > 0), `Paid Invoices — ${filters.contract}`)}
+            onClick={() => onDrill(rows.filter((r) => (Number(r.amountPaid) || 0) > 0), `Paid Invoices — ${contractName}`)}
           />
           <KpiTile
             icon={<Hourglass />}
@@ -117,7 +128,7 @@ export function ContractReportView({
             value={fmtMoney(a.outstanding)}
             valueClassName={a.outstanding > 0 ? "text-status-under" : "text-status-cleared"}
             sub="unpaid balance"
-            onClick={() => onDrill(rows.filter((r) => (Number(r.amountInclTax) || 0) - (Number(r.amountPaid) || 0) > 0), `Outstanding Invoices — ${filters.contract}`)}
+            onClick={() => onDrill(rows.filter((r) => (Number(r.amountInclTax) || 0) - (Number(r.amountPaid) || 0) > 0), `Outstanding Invoices — ${contractName}`)}
           />
           {cost > 0 && (
             <KpiTile
@@ -126,7 +137,7 @@ export function ContractReportView({
               label="Contract value"
               value={fmtMoney(cost)}
               sub={`${util!.toFixed(1)}% utilized`}
-              onClick={() => onDrill(rows, `Invoices — ${filters.contract}`)}
+              onClick={() => onDrill(rows, `Invoices — ${contractName}`)}
             />
           )}
         </div>
@@ -136,6 +147,52 @@ export function ContractReportView({
           </div>
         )}
       </div>
+
+      {isAll && (
+        <div className="rounded-lg border bg-card p-4">
+          <div className="mb-3 text-sm font-semibold">By contract{filters.well ? ` · ${filters.well}` : ""}</div>
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Contract</TableHead>
+                  <TableHead>Contractor</TableHead>
+                  <TableHead className="text-right">Invoices</TableHead>
+                  <TableHead className="text-right">Value (incl. tax)</TableHead>
+                  <TableHead className="text-right">Paid</TableHead>
+                  <TableHead className="text-right">Outstanding</TableHead>
+                  <TableHead className="text-right">Contract value</TableHead>
+                  <TableHead className="text-right">Utilised</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {byContract.map((g) => {
+                  const value = filters.well ? 0 : contractValue(g.key)
+                  const used = value > 0 ? (g.incl / value) * 100 : null
+                  const vendorsOf = Array.from(new Set(g.rows.map((r) => r.vendor).filter(Boolean))).join(", ") || "—"
+                  return (
+                    <TableRow key={g.key} className="cursor-pointer" onClick={() => onDrill(g.rows, `Invoices — ${g.key}`)}>
+                      <TableCell className="font-medium" title={g.key}>{shortContract(g.key)}</TableCell>
+                      <TableCell>{vendorsOf}</TableCell>
+                      <TableCell className="text-right tabular-nums">{g.count}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtMoney(g.incl)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtMoney(g.paid)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtMoney(g.outstanding)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{value > 0 ? fmtMoney(value) : "—"}</TableCell>
+                      <TableCell className="text-right tabular-nums">{used === null ? "—" : `${used.toFixed(1)}%`}</TableCell>
+                    </TableRow>
+                  )
+                })}
+                {byContract.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={8} className="text-center text-muted-foreground">No invoices match these filters.</TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <ChartCard

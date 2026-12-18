@@ -46,9 +46,12 @@ export function isCleared(r: Invoice): boolean {
 }
 
 /** Ported from reportRows (index.html:4298-4313). */
+/** Contract filter value for "every contract": the other filters (well, year, ...) still apply. */
+export const ALL_CONTRACTS = "__all__"
+
 export function reportRows(invoices: Invoice[], f: ReportFilters): Invoice[] {
   let rows = invoices.slice()
-  if (f.contract) rows = rows.filter((r) => normContract(r.contractNo) === normContract(f.contract))
+  if (f.contract && f.contract !== ALL_CONTRACTS) rows = rows.filter((r) => normContract(r.contractNo) === normContract(f.contract))
   if (f.vendor) rows = rows.filter((r) => normStr(r.vendor) === normStr(f.vendor))
   if (f.service) rows = rows.filter((r) => normStr(r.service) === normStr(f.service))
   if (f.type) rows = rows.filter((r) => normStr(r.type) === normStr(f.type))
