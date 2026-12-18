@@ -93,6 +93,10 @@ export interface DmrImportRow {
    *  reconstruct a single day's own figure (that's the unreliable use of this column the
    *  DmrGap warning exists to avoid). */
   cumulative: number | null
+  /** The report's own running total for this contractor, when the morning report carries one.
+   *  Kept apart from `cumulative`: that field starts the day-to-day chain, which is not run on this
+   *  layout. Used only to check the daily figure (see applyReportedCumulative). */
+  reportedCumulative?: number | null
 }
 
 export interface DmrImportError {
@@ -162,8 +166,15 @@ function findLabelValue(rows: unknown[][], labelRegex: RegExp): string | null {
 }
 
 function dateFromFileName(fileName: string): string | null {
-  const m = fileName.match(/(\d{4})-(\d{2})-(\d{2})/)
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : null
+  const iso = fileName.match(/(\d{4})-(\d{2})-(\d{2})/)
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`
+  // The OGDCL morning reports are named day-first, e.g. "DMR 01-07-2026.xlsx" or "DMR -154 Kal-04 01-12-2026.xlsx".
+  const dmy = fileName.match(/(?<!\d)(\d{2})-(\d{2})-(\d{4})(?!\d)/)
+  if (!dmy) return null
+  const day = Number(dmy[1])
+  const month = Number(dmy[2])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  return `${dmy[3]}-${dmy[2]}-${dmy[1]}`
 }
 
 const MONTH_ABBR: Record<string, number> = {
@@ -178,7 +189,8 @@ const MONTH_ABBR: Record<string, number> = {
  *  mistake — the sheet's own Date cell is what's still right there). Tried first, before the
  *  filename, for exactly that reason. */
 function parseDayMonthYear(s: string): string | null {
-  const m = s.trim().match(/^(\d{1,2})-([a-zA-Z]{3,})-(\d{2,4})$/)
+  // The OGDCL morning report writes its Date cell as "1/Jul/26", so either separator is accepted.
+  const m = s.trim().match(/^(\d{1,2})[-/]([a-zA-Z]{3,})[-/](\d{2,4})$/)
   if (!m) return null
   const day = Number(m[1])
   const month = MONTH_ABBR[m[2].slice(0, 3).toLowerCase()]
@@ -839,22 +851,83 @@ export function extractMorningCasing(rows: unknown[][]): string {
   return runs.join("; ")
 }
 
+/** The BIT line of the daily morning report, e.g. "BIT | 26" (the bit in use, in inches). The hole size
+ *  on this layout is not in an Activity line or a drilling-assembly block, so this is the source for it. */
+function extractMorningBitSize(rows: unknown[][]): string {
+  for (const row of rows) {
+    const idx = row.findIndex((c) => /^bit$/i.test(String(c ?? "").trim()))
+    if (idx < 0) continue
+    const text = String(row.slice(idx + 1).find((c) => String(c ?? "").trim() !== "") ?? "").trim()
+    const m = text.match(/^(\d+(?:\.\d+)?(?:\s+\d+\/\d+)?)/)
+    // A bit above 36 in is not a bit: the field team has typed the day's depth (124) in this cell on some reports.
+    if (m && Number(m[1].split(/\s+/)[0]) <= 36) return `${m[1].replace(/\s+/g, "-")} in`
+    return ""
+  }
+  return ""
+}
+
 /** Reads one day from the daily morning report layout: the cost rows and the depth/casing reading.
- *  The hole size is not on this layout, so it is worked out from the casing schedule and depth. */
+ *  Each contractor's amount is its DAILY cost cell. The sheet's CUMMULATIVE cell for the same
+ *  contractor is carried as reportedCumulative and checked against the daily figure in
+ *  applyReportedCumulative. The depth is the TOTAL DEPTH block, not the "DEPTH (M)" row beneath the
+ *  drilling data, which the field team does not always update (it stayed at 54 m while the total
+ *  depth was 124 m and then 206 m). */
 function parseMorningReport(fileName: string, entryDate: string, rows: unknown[][]): { rows: DmrImportRow[]; gaps: DmrGap[]; depths: DmrDepth[] } {
   const wellName = findLabelValue(rows, /^well\s*name\s*:?$/i) ?? ""
   const mud = morningCostLine(rows, /^slb\.?\s*chem\.?\s*daily\s*cost/i) ?? 0
   const ogdcl = morningCostLine(rows, /^ogdcl\s*chem\.?\s*daily\s*cost/i) ?? 0
+  const mudReported = morningCostLine(rows, /^slb\.?\s*chem\.?\s*cumm?\.?\s*cost/i)
+  const ogdclReported = morningCostLine(rows, /^ogdcl\s*chem\.?\s*cumm?ulative\s*cost/i)
   const base = { fileName, entryDate, wellName, remarks: "", cumulative: null }
   const out: DmrImportRow[] = [
-    { ...base, contractor: "MUD_CONTRACTOR", sourceLabel: "SLB", amount: mud },
-    { ...base, contractor: "OGDCL", sourceLabel: "OGDCL", amount: ogdcl },
+    { ...base, contractor: "MUD_CONTRACTOR", sourceLabel: "SLB", amount: mud, reportedCumulative: mudReported },
+    { ...base, contractor: "OGDCL", sourceLabel: "OGDCL", amount: ogdcl, reportedCumulative: ogdclReported },
   ]
   const depth = extractDepth(rows)
   const depths: DmrDepth[] = depth
-    ? [{ fileName, entryDate, wellName, depthMd: depth.md, depthTvd: depth.tvd, holeSize: extractHoleSize(rows), casingSize: extractMorningCasing(rows) }]
+    ? [{
+        fileName, entryDate, wellName, depthMd: depth.md, depthTvd: depth.tvd,
+        holeSize: extractHoleSize(rows) || extractMorningBitSize(rows),
+        casingSize: extractMorningCasing(rows),
+      }]
     : []
   return { rows: out, gaps: [], depths }
+}
+
+/** On the daily morning report a contractor's running total only moves when it spends. So when a
+ *  report's running total is the same as the previous report's for the same well and contractor,
+ *  its daily figure is a stale copy of an earlier day and is left out (amount set to 0, reported in
+ *  the errors list). A day whose running total moved keeps its own daily figure, so that a real
+ *  mismatch is shown by computeCumulativeChecks rather than overwritten. A running total of 0 is a
+ *  blank cell and is not compared. The first report in the batch has nothing to compare with and
+ *  keeps its daily figure. */
+function applyReportedCumulative(rows: DmrImportRow[]): { rows: DmrImportRow[]; skipped: DmrImportError[] } {
+  const skipped: DmrImportError[] = []
+  const stale = new Set<DmrImportRow>()
+  const groups = new Map<string, DmrImportRow[]>()
+  for (const r of rows) {
+    if (r.cumulative !== null || !r.reportedCumulative || r.reportedCumulative <= 0.005) continue
+    const key = `${normalizeWellName(r.wellName)}|${r.contractor}`
+    groups.set(key, [...(groups.get(key) ?? []), r])
+  }
+  for (const group of groups.values()) {
+    const byDate = new Map<string, DmrImportRow>()
+    for (const r of group) if (!byDate.has(r.entryDate)) byDate.set(r.entryDate, r)
+    const sorted = Array.from(byDate.values()).sort((a, b) => a.entryDate.localeCompare(b.entryDate))
+    const label = group[0].contractor === "OGDCL" ? "OGDCL" : "SLB"
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = sorted[i - 1]
+      const cur = sorted[i]
+      const moved = (cur.reportedCumulative as number) - (prev.reportedCumulative as number)
+      if (Math.abs(moved) > 0.005 || cur.amount <= 0.005) continue
+      stale.add(cur)
+      skipped.push({
+        fileName: cur.fileName,
+        error: `${label} running total is ${cur.reportedCumulative} on ${cur.entryDate}, the same as the previous report, so the daily ${label} figure of ${cur.amount} is treated as a stale copy and left out. Check the source report.`,
+      })
+    }
+  }
+  return { rows: rows.map((r) => (stale.has(r) ? { ...r, amount: 0 } : r)), skipped }
 }
 
 async function parseOneFile(file: File): Promise<{ rows: DmrImportRow[]; gaps: DmrGap[]; depths: DmrDepth[] } | DmrImportError> {
@@ -1061,6 +1134,12 @@ function daysBetween(a: string, b: string): number {
  *  offered as a clean suggestion — see DmrReconciliation.plausible. */
 const PLAUSIBILITY_MULTIPLIER = 5
 
+/** The running total a report gives for its contractor: the chained cumulative where the layout has one,
+ *  otherwise the report's own running total (the morning report). A running total of 0 is a blank. */
+function runningTotalOf(r: DmrImportRow): number | null {
+  return r.cumulative ?? (r.reportedCumulative && r.reportedCumulative > 0.005 ? r.reportedCumulative : null)
+}
+
 /** Finds runs of missing report files per contractor (a gap of more than 1 calendar day
  *  between two dates this batch actually has data for) and proposes a lump-sum
  *  reconciliation for each — see DmrReconciliation's own doc comment for the math and why
@@ -1075,7 +1154,7 @@ function computeReconciliations(rows: DmrImportRow[]): DmrReconciliation[] {
   if (new Set(rows.map((r) => r.wellName.trim().toLowerCase())).size > 1) return []
   const byContractor = new Map<DmrContractor, DmrImportRow[]>()
   for (const r of rows) {
-    if (r.cumulative === null) continue
+    if (runningTotalOf(r) === null) continue
     const list = byContractor.get(r.contractor) ?? []
     list.push(r)
     byContractor.set(r.contractor, list)
@@ -1097,7 +1176,7 @@ function computeReconciliations(rows: DmrImportRow[]): DmrReconciliation[] {
     // just large enough to clear that threshold would otherwise slip through).
     const untrustworthy = new Set<string>()
     for (let i = 0; i < sorted.length - 1; i++) {
-      if ((sorted[i].cumulative as number) > (sorted[i + 1].cumulative as number)) untrustworthy.add(sorted[i].entryDate)
+      if ((runningTotalOf(sorted[i]) as number) > (runningTotalOf(sorted[i + 1]) as number)) untrustworthy.add(sorted[i].entryDate)
     }
 
     const maxObservedDaily = Math.max(0, ...sorted.map((r) => r.amount))
@@ -1109,7 +1188,7 @@ function computeReconciliations(rows: DmrImportRow[]): DmrReconciliation[] {
       const gapDays = daysBetween(prev.entryDate, next.entryDate)
       if (gapDays <= 1) continue // consecutive calendar days — no missing file between them
 
-      const amount = (next.cumulative as number) - (prev.cumulative as number) - next.amount
+      const amount = (runningTotalOf(next) as number) - (runningTotalOf(prev) as number) - next.amount
       if (!(amount >= 0.005)) continue // inconsistent Cumulative across this gap (or nothing to recover) — don't guess
 
       const missingDays = gapDays - 1
@@ -1121,9 +1200,9 @@ function computeReconciliations(rows: DmrImportRow[]): DmrReconciliation[] {
         gapStartDate: addDays(prev.entryDate, 1),
         gapEndDate: addDays(next.entryDate, -1),
         lastKnownDate: prev.entryDate,
-        lastKnownCumulative: prev.cumulative as number,
+        lastKnownCumulative: runningTotalOf(prev) as number,
         nextKnownDate: next.entryDate,
-        nextKnownCumulative: next.cumulative as number,
+        nextKnownCumulative: runningTotalOf(next) as number,
         nextKnownDaily: next.amount,
         amount,
         missingDays,
@@ -1154,7 +1233,7 @@ function computeCumulativeChecks(rows: DmrImportRow[]): DmrCumulativeCheck[] {
   if (new Set(rows.map((r) => r.wellName.trim().toLowerCase())).size > 1) return []
   const byContractor = new Map<DmrContractor, DmrImportRow[]>()
   for (const r of rows) {
-    if (r.cumulative === null) continue
+    if (runningTotalOf(r) === null) continue
     const list = byContractor.get(r.contractor) ?? []
     list.push(r)
     byContractor.set(r.contractor, list)
@@ -1168,7 +1247,7 @@ function computeCumulativeChecks(rows: DmrImportRow[]): DmrCumulativeCheck[] {
       const prev = sorted[i - 1]
       const next = sorted[i]
       if (daysBetween(prev.entryDate, next.entryDate) !== 1) continue
-      const cumulativeChange = +((next.cumulative as number) - (prev.cumulative as number)).toFixed(2)
+      const cumulativeChange = +((runningTotalOf(next) as number) - (runningTotalOf(prev) as number)).toFixed(2)
       const difference = +(cumulativeChange - next.amount).toFixed(2)
       if (Math.abs(difference) <= 0.05) continue
       checks.push({ contractor, entryDate: next.entryDate, fileName: next.fileName, dailyAmount: next.amount, cumulativeChange, difference })
@@ -1209,6 +1288,10 @@ export async function parseDmrFiles(
   const dayToDay = applyDayToDay(rows)
   rows.splice(0, rows.length, ...dayToDay.rows)
   errors.push(...dayToDay.skipped)
+  // Morning-report days: a stale daily copy (running total unchanged) is left out; see applyReportedCumulative.
+  const reported = applyReportedCumulative(rows)
+  rows.splice(0, rows.length, ...reported.rows)
+  errors.push(...reported.skipped)
   // Catch-up entries (see CATCH_UP_ENTRIES) join the batch when their well is in it. They carry no
   // cumulative, so the reconciliation and cumulative checks below leave them out.
   for (const entry of CATCH_UP_ENTRIES) {

@@ -595,6 +595,77 @@ test('daily morning report: casing table, mixed sizes and TOTAL DEPTH', () => {
   assert.deepEqual(extractDepth([['', 'TOTAL DEPTH', '', '', '', '2690']]), { md: 2690, tvd: 2690 })
 })
 
+// A daily morning report (OGDCL layout): each value sits in the cell to the right of its label.
+function morningReport({ fileName, dateCell = '1/Jul/26', well = 'KAL-04', slbDaily = 0, slbCum = 0, ogdclDaily = 0, ogdclCum = 0, totalDepth = 18, bit = '' }) {
+  const rows = Array.from({ length: 120 }, () => Array(20).fill(''))
+  const put = (r, c, v) => { rows[r][c] = v }
+  put(6, 2, 'DATE:'); put(6, 3, dateCell)
+  put(8, 2, 'WELL NAME:'); put(8, 3, well)
+  put(6, 11, 'TOTAL DEPTH'); put(6, 15, totalDepth)
+  put(13, 0, 'BIT'); put(13, 2, bit)
+  put(14, 0, 'DEPTH (M)'); put(14, 2, 54) // the drilling-data depth row, left stale on some reports
+  put(106, 5, 'SLB. CHEM DAILY COST $'); put(106, 9, slbDaily)
+  put(106, 10, 'OGDCL CHEM. DAILY COST $'); put(106, 16, ogdclDaily)
+  put(107, 5, 'SLB. CHEM CUMM. COST $'); put(107, 9, slbCum)
+  put(107, 10, 'OGDCL CHEM.CUMMULATIVE COST $'); put(107, 16, ogdclCum)
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'DMR')
+  return new File([XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' })], fileName)
+}
+
+test('OGDCL morning report: dates from the D/Mon/YY cell or the DD-MM-YYYY filename', async () => {
+  const fromCell = await parseDmrFiles([morningReport({ fileName: 'report.xlsx', dateCell: '1/Jul/26', ogdclDaily: 10 })])
+  assert.equal(fromCell.rows[0].entryDate, '2026-07-01')
+  const fromName = await parseDmrFiles([morningReport({ fileName: 'DMR -154 Kal-04 01-12-2026.xlsx', dateCell: '', ogdclDaily: 10 })])
+  assert.equal(fromName.rows[0].entryDate, '2026-12-01')
+  assert.equal(fromName.errors.length, 0)
+})
+
+test('OGDCL morning report: a daily figure whose running total did not move is a stale copy and is left out', async () => {
+  const result = await parseDmrFiles([
+    morningReport({ fileName: 'DMR 01-07-2026.xlsx', dateCell: '1/Jul/26', ogdclDaily: 3939.053, ogdclCum: 3939.053 }),
+    morningReport({ fileName: 'DMR 02-07-2026.xlsx', dateCell: '2/Jul/26', ogdclDaily: 3939.053, ogdclCum: 3939.053 }),
+    morningReport({ fileName: 'DMR 03-07-2026.xlsx', dateCell: '3/Jul/26', ogdclDaily: 565.925, ogdclCum: 4504.978 }),
+  ])
+  const ogdcl = result.rows.filter((r) => r.contractor === 'OGDCL').sort((a, b) => a.entryDate.localeCompare(b.entryDate))
+  assert.deepEqual(ogdcl.map((r) => r.amount), [3939.053, 0, 565.925])
+  assert.equal(ogdcl.reduce((s, r) => s + r.amount, 0).toFixed(3), '4504.978')
+  assert.ok(result.errors.some((e) => e.fileName === 'DMR 02-07-2026.xlsx' && /stale copy/.test(e.error)))
+  // The cumulative check now runs on the morning figures too, and the stale day is no longer a mismatch.
+  assert.deepEqual(result.cumulativeChecks, [])
+})
+
+test('OGDCL morning report: a daily figure that disagrees with a moved running total is kept and shown as a check', async () => {
+  const result = await parseDmrFiles([
+    morningReport({ fileName: 'DMR 01-07-2026.xlsx', dateCell: '1/Jul/26', ogdclDaily: 100, ogdclCum: 100 }),
+    morningReport({ fileName: 'DMR 02-07-2026.xlsx', dateCell: '2/Jul/26', ogdclDaily: 50, ogdclCum: 180 }),
+  ])
+  const day2 = result.rows.find((r) => r.contractor === 'OGDCL' && r.entryDate === '2026-07-02')
+  assert.equal(day2.amount, 50)
+  assert.equal(result.cumulativeChecks.length, 1)
+  assert.equal(result.cumulativeChecks[0].difference, 30)
+})
+
+test('OGDCL morning report: TOTAL DEPTH is read, not the stale depth row, and a bit above 36 in is not a hole size', async () => {
+  const [day] = (await parseDmrFiles([morningReport({ fileName: 'DMR 06-07-2026.xlsx', dateCell: '6/Jul/26', totalDepth: 124, bit: '26' })])).depths
+  assert.equal(day.depthMd, 124)
+  assert.equal(day.holeSize, '26 in')
+  const [typo] = (await parseDmrFiles([morningReport({ fileName: 'DMR 07-07-2026.xlsx', dateCell: '7/Jul/26', totalDepth: 206, bit: '124' })])).depths
+  assert.equal(typo.depthMd, 206)
+  assert.equal(typo.holeSize, '')
+})
+
+test('OGDCL morning report: a missing day between two reports is offered as one reconciliation', async () => {
+  const result = await parseDmrFiles([
+    morningReport({ fileName: 'DMR 01-07-2026.xlsx', dateCell: '1/Jul/26', ogdclDaily: 100, ogdclCum: 100 }),
+    morningReport({ fileName: 'DMR 04-07-2026.xlsx', dateCell: '4/Jul/26', ogdclDaily: 50, ogdclCum: 300 }),
+  ])
+  assert.equal(result.reconciliations.length, 1)
+  assert.equal(result.reconciliations[0].amount, 150)
+  assert.equal(result.reconciliations[0].missingDays, 2)
+  assert.equal(result.reconciliations[0].gapEndDate, '2026-07-03')
+})
+
 test('DMR day to day: a zero cumulative is not a baseline, and the first readable report posts its daily figure', async () => {
   const result = await parseDmrFiles([
     report('24-Sep-26', { name: 'DMR-86.xlsx', daily: 0, cumulative: 0 }),
